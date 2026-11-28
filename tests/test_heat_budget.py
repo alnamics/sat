@@ -481,16 +481,15 @@ def test_hours_saved_before_the_wind_are_loaded() -> None:
     assert not hour.has_wind
 
 
-def test_the_heat_capacity_is_learned_from_days_the_room_changed() -> None:
-    # A house losing 50 W/K that stores 8 kWh per kelvin; the room rises and falls by a degree
-    budget = HeatBudget()
-    for day in range(10):
+def changing_days(budget: HeatBudget, days: int, capacity: float) -> None:
+    """Feed days of a 50 W/K house whose room rises and falls by up to a degree a day."""
+    for day in range(days):
         warming = (1.0, -1.0, 0.5, -0.5, 0.0)[day % 5] / 24
         for hour in range(24):
             start = 21.0 + warming * hour
             budget._hours.append(
                 _Hour(
-                    heat_kwh=0.05 * 16.0 + 8.0 * warming,
+                    heat_kwh=0.05 * 16.0 + capacity * warming,
                     kelvin_hours=16.0,
                     seconds=3600.0,
                     indoor_start=start,
@@ -500,8 +499,17 @@ def test_the_heat_capacity_is_learned_from_days_the_room_changed() -> None:
             )
             budget._fit()
 
+
+def test_the_heat_capacity_is_learned_from_days_the_room_changed() -> None:
+    # Stores 5.5 kWh per kelvin, more than the 4 kWh/K the start of 80 hours gives. Each day
+    # enters 24 fits, so the capacity takes weeks of such days, not one afternoon
+    budget = HeatBudget()
+    changing_days(budget, 10, 5.5)
     assert abs(budget.heat_loss - 0.05) < 0.003
-    assert abs(budget.heat_capacity - 8.0) < 1.0
+    assert 4.2 < budget.heat_capacity < 5.5
+
+    changing_days(budget, 20, 5.5)
+    assert abs(budget.heat_capacity - 5.5) < 0.3
 
 
 def test_a_steady_room_keeps_the_capacity_at_the_heat_loss_times_80_hours() -> None:
@@ -761,7 +769,8 @@ async def test_the_integral_of_a_model_before_the_handover_starts_over() -> None
 
     assert budget._integral == 0.0
     assert budget.heat_loss == pytest.approx(0.087)
-    assert budget.heat_capacity == pytest.approx(4.5)
+    # The capacity starts over too (model 5)
+    assert budget.heat_capacity == pytest.approx(0.087 * 80)
 
 
 def windy_day_with_cut_outs(budget: HeatBudget, *, cut_out_hours: set[int]) -> None:
@@ -924,3 +933,93 @@ async def test_a_broken_dispatch_is_ignored() -> None:
     restarted = await restart(saved)
     assert restarted._credit == 0.0
     assert not restarted._block_active
+
+
+def flat_hour(index: int, *, heat: float, indoor: float, warming: float) -> _Hour:
+    return _Hour(
+        heat_kwh=heat,
+        kelvin_hours=indoor + 2.0,
+        seconds=3600.0,
+        indoor_start=indoor,
+        indoor_end=indoor + warming,
+        wall_end=float(index),
+    )
+
+
+def test_a_long_pause_with_free_heat_does_not_take_up_the_capacity() -> None:
+    # The flat of 28 November: 88 W/K, 6 kWh/K, at -2 °C. Heated steadily, then 10 hours
+    # without heating in which sun and people keep it within 0.6 °C, then steady again
+    budget = HeatBudget()
+    budget._learner.theta = [0.088, 6.0]
+    budget._learner.p = [[1e-4, 0.0], [0.0, 0.05]]
+    budget._learner.updates = 250
+    index, indoor = 0, 21.8
+    for _ in range(24):
+        budget._hours.append(flat_hour(index, heat=0.088 * 23.8, indoor=indoor, warming=0.0))
+        budget._fit()
+        index += 1
+    for _ in range(10):
+        budget._hours.append(flat_hour(index, heat=0.0, indoor=indoor, warming=-0.06))
+        budget._fit()
+        indoor -= 0.06
+        index += 1
+    for _ in range(30):
+        budget._hours.append(flat_hour(index, heat=0.088 * 23.2, indoor=indoor, warming=0.0))
+        budget._fit()
+        index += 1
+
+    assert budget.heat_capacity == pytest.approx(6.0, abs=0.3)
+    assert budget.heat_capacity / budget.heat_loss <= 120.0
+    # Once the pause has left the day the heat loss is right again
+    assert budget.heat_loss == pytest.approx(0.088, abs=0.004)
+
+
+def test_one_unusual_hour_moves_the_capacity_about_once() -> None:
+    # A single hour that reads as a heavy house stays in the day for 24 fits
+    budget = HeatBudget()
+    budget._learner.theta = [0.05, 4.0]
+    budget._learner.p = [[1e-4, 0.0], [0.0, 0.05]]
+    budget._learner.updates = 250
+    for index in range(24):
+        budget._hours.append(flat_hour(index, heat=0.05 * 23.0, indoor=21.0, warming=0.0))
+        budget._fit()
+    budget._hours.append(flat_hour(24, heat=0.05 * 23.0 + 1.0, indoor=21.0, warming=0.05))
+    budget._fit()
+    after_one = budget.heat_capacity
+    for index in range(25, 48):
+        budget._hours.append(flat_hour(index, heat=0.05 * 23.0, indoor=21.05, warming=0.0))
+        budget._fit()
+
+    # The 24 refits together move it only a little more than the first one did
+    assert budget.heat_capacity - 4.0 < 3 * max(after_one - 4.0, 0.05)
+    assert budget.heat_capacity < 4.5
+
+
+def test_the_capacity_stays_within_five_days_of_time_constant() -> None:
+    budget = HeatBudget()
+    budget._learner.theta = [0.05, 9.0]
+    budget._clamp_parameters()
+    assert budget.heat_capacity == pytest.approx(0.05 * 120)
+    budget._learner.theta = [0.05, 1.0]
+    budget._clamp_parameters()
+    assert budget.heat_capacity == pytest.approx(0.05 * 30)
+
+
+async def test_a_model_4_starts_the_capacity_over_and_keeps_the_integral() -> None:
+    saved = {
+        "model": 4,
+        "heat_balance": {"theta": [0.081, 10.2], "p": [[1e-5, 0.0], [0.0, 0.05]], "updates": 271},
+        "integral": -0.43,
+    }
+
+    class FakeStore:
+        async def async_load(self) -> dict[str, Any]:
+            return saved
+
+    budget = HeatBudget()
+    with patch("custom_components.sat.heat_budget.heat_budget_store", return_value=FakeStore()):
+        await budget.async_initialize(MagicMock(), "entry")
+
+    assert budget.heat_capacity == pytest.approx(0.081 * 80)
+    assert budget._learner.p[0][0] >= 1e-3
+    assert budget._integral == pytest.approx(-0.43)

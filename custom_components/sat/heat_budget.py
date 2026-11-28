@@ -43,8 +43,20 @@ SECONDS_PER_HOUR = 3600.0
 # time constant of two weeks). Days the room clearly rises or falls still move it
 CAPACITY_TIME_CONSTANT_HOURS = 80.0
 CAPACITY_VARIANCE = 0.05
-# A light timber house cools in a day, a heavy home with screed floors in a week at most
-CAPACITY_TIME_CONSTANT_BOUNDS = (24.0, 200.0)
+# How uncertain the capacity may become again over weeks without a clear change of the room,
+# with each refit weighed down; days that do change it then move it within a week or two
+CAPACITY_VARIANCE_LIMIT = 1.0
+# A light house cools in little more than a day, a heavy flat with screed floors in five days
+CAPACITY_TIME_CONSTANT_BOUNDS = (30.0, 120.0)
+# The balance is fitted every hour to the whole day of hours, so each hour enters it about this
+# many times: the capacity gives each fit this much less weight, and an unusual afternoon moves
+# it once instead of with every hour it stays in the day (a 10 hour pause took a flat from 6 to
+# 10 kWh/K in one evening). The heat loss is well determined by every fit and keeps full weight
+CAPACITY_REFIT_WEIGHT = 24.0
+# Hours without any space heating in a row: through such a pause the free heat of sun, people
+# and appliances keeps the house warm and reads as a large capacity and a small heat loss, so
+# while the day holds one the balance, the sun and the wind are not learned
+CAPACITY_PAUSE_HOURS = 4
 # A room falling this fast is being aired: that hour and the next one teach nothing about the
 # house, as the heat that went out of the window looks like a bigger loss, wind or a light house
 AIRING_DROP_K = 0.3
@@ -52,9 +64,11 @@ AIRING_DROP_SECONDS = 1800.0
 AIRING_SETTLE_SECONDS = 3600.0
 # Version of the saved model; 2 drops the wind and capacity learned from aired hours before it,
 # 3 starts the capacity over from the heat loss and lets the heat loss move quickly again,
-# 4 drops the integral that made up for the heat loss learned too low before that
-MODEL_VERSION = 4
-CAPACITY_MODEL_VERSION = 3
+# 4 drops the integral that made up for the heat loss learned too low before that, 5 starts the
+# capacity over once more, as long pauses without heating had taken it up (and H down)
+MODEL_VERSION = 5
+CAPACITY_MODEL_VERSION = 5
+INTEGRAL_MODEL_VERSION = 4
 # Models before this one also learned the wind and kept hours from aired days
 AIRING_MODEL_VERSION = 2
 # The heat loss is this uncertain again after a capacity reset, so it settles within a day
@@ -358,7 +372,7 @@ class HeatBudget:
             [0.01, CAPACITY_VARIANCE],
             LEARNING_FORGETTING,
         )
-        self._learner.limits[1] = CAPACITY_VARIANCE
+        self._learner.limits[1] = CAPACITY_VARIANCE_LIMIT
         self._hold_fixed_capacity()
         self._solar_learner = _RecursiveLeastSquares([0.0], [0.05], LEARNING_FORGETTING)
         self._wind_learner = _RecursiveLeastSquares([0.0], [1e-4], LEARNING_FORGETTING)
@@ -433,7 +447,7 @@ class HeatBudget:
             self._reset_disturbed_learning(wind=drop_hours)
         self._preheat.load(data.get("preheat", {}))
         self._integral = float(data.get("integral", 0.0))
-        if not isinstance(model, int) or model < MODEL_VERSION:
+        if not isinstance(model, int) or model < INTEGRAL_MODEL_VERSION:
             # The heat loss has been learned anew since, so what the integral held is covered
             self._integral = 0.0
         self._demand = float(data.get("demand", self._demand))
@@ -1114,6 +1128,10 @@ class HeatBudget:
         dark = [h for h in self._hours if h.sun_hours <= DARK_SUN_HOURS]
         sunny = [h for h in self._hours if h.sun_hours > SUNNY_HOUR_SUN_HOURS]
         new_sun = bool(self._hours) and self._hours[-1].sun_hours > SUNNY_HOUR_SUN_HOURS
+        if self._long_pause():
+            # Free heat carried the house through the pause; nothing here tells it apart
+            self._clamp_parameters()
+            return
         if len(dark) >= LEARNING_MINIMUM_DARK_HOURS:
             heat, kelvin_hours, _ = _balance(dark, 0.0)
             if (
@@ -1125,7 +1143,7 @@ class HeatBudget:
                 self._learner.theta[1] = self.heat_loss * CAPACITY_TIME_CONSTANT_HOURS
             if kelvin_hours > 0:
                 # The heat is what the house lost plus what it stored
-                self._learner.update([kelvin_hours, _warming(dark)], heat)
+                self._update_balance(heat, kelvin_hours, _warming(dark))
         if self._learner.updates > 0 and new_sun:
             heat, kelvin_hours, stored = _balance(sunny, self.heat_capacity)
             sun_hours = sum(h.sun_hours for h in sunny)
@@ -1142,6 +1160,39 @@ class HeatBudget:
         ):
             self._fit_wind([h for h in dark if h.has_wind])
         self._clamp_parameters()
+
+    def _update_balance(self, heat: float, kelvin_hours: float, warming: float) -> None:
+        """Fit heat = H x kelvin hours + C x warming: H at full weight, C at a refit's share.
+
+        Two scalar steps on the one learner, so the saved state keeps its form: H with the
+        capacity as it stands, then C with the heat loss just learned.
+        """
+        learner = self._learner
+        forgetting = learner.forgetting
+
+        def step(index: int, x: float, y: float) -> None:
+            p = learner.p[index][index]
+            if p <= 0 or x == 0:
+                return
+            gain = p * x / (forgetting + x * x * p)
+            learner.theta[index] += gain * (y - learner.theta[index] * x)
+            learner.p[index][index] = min((p - gain * x * p) / forgetting, learner.limits[index])
+
+        learner.p[0][1] = learner.p[1][0] = 0.0
+        step(0, kelvin_hours, heat - learner.theta[1] * warming)
+        if self._fixed_capacity is None:
+            weight = CAPACITY_REFIT_WEIGHT**-0.5
+            step(1, warming * weight, (heat - self.heat_loss * kelvin_hours) * weight)
+        learner.updates += 1
+
+    def _long_pause(self) -> bool:
+        """Return True while the day of hours holds a long run of hours without heating."""
+        run = 0
+        for hour in self._hours:
+            run = run + 1 if hour.heat_kwh <= 0 else 0
+            if run >= CAPACITY_PAUSE_HOURS:
+                return True
+        return False
 
     def _track_wind(self, hour: _Hour) -> None:
         """Average the hourly wind over the last days: the wind effect is measured from there."""
