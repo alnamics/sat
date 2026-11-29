@@ -11,14 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
-# A heating burn this short in an on-phase was cut out; one this long was taken
+# A heating burn this short in an on-phase was cut out; one this long was taken. A burn counts
+# as taken only once it has ended without heating hot water: a combi boiler may switch to its
+# cylinder mid-burn without flagging it, and such a burn says nothing of the floor's water
 CUT_OUT_SECONDS = 60.0
 TAKEN_SECONDS = 180.0
 # Each new ignition weighs this much against the older ones of the same valves
 MEMORY = 0.8
-# A set of valves is avoided once three ignitions (weighted) went mostly this way
+# A set of valves is avoided once three ignitions (weighted) went at least half this way: every
+# cut-out costs an ignition and the boiler's anti-cycling wait
 MINIMUM_ATTEMPTS = 2.0
-CUT_OUT_SHARE = 0.6
+CUT_OUT_SHARE = 0.5
 # A block waits at most this long for another valve, then lights anyway
 MAXIMUM_WAIT_SECONDS = 2700.0
 # Ignitions this soon after hot water cut out on the hot heat exchanger, not on the flow
@@ -110,20 +113,13 @@ class FlowGuard:
             started, key = self._burn
             self._burn = None
             duration = now - started
-            if key is None or not on_phase:
+            if key is None:
                 return
-            if duration < CUT_OUT_SECONDS:
+            if duration < CUT_OUT_SECONDS and on_phase:
                 self._record(key, cut_out=True)
             elif duration >= TAKEN_SECONDS:
+                # Taken, also when the on-phase ended first and the boiler burned on
                 self._record(key, cut_out=False)
-            return
-
-        if flame and self._burn is not None and on_phase:
-            started, key = self._burn
-            if key is not None and now - started >= TAKEN_SECONDS:
-                # A long burn counts once it is clearly taken, not only when it ends
-                self._record(key, cut_out=False)
-                self._burn = (started, None)
 
     def _record(self, key: str, *, cut_out: bool) -> None:
         attempts, cut_outs = self._sets.get(key, [0.0, 0.0])

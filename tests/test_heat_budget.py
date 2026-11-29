@@ -1023,3 +1023,37 @@ async def test_a_model_4_starts_the_capacity_over_and_keeps_the_integral() -> No
     assert budget.heat_capacity == pytest.approx(0.081 * 80)
     assert budget._learner.p[0][0] >= 1e-3
     assert budget._integral == pytest.approx(-0.43)
+
+
+def broken_block(budget: HeatBudget, indoor: float) -> None:
+    """Start a block and let the boiler cut out twice, with the room at this temperature."""
+    budget.update(inputs(1000, indoor=indoor))
+    budget.update(inputs(1030, indoor=indoor, flame_active=True))
+    budget.update(inputs(1060, indoor=indoor, cut_short_burn_ends=(1045.0,)))
+    assert budget.status == PWMStatus.ON
+    budget._credit = 1.3
+    budget.update(inputs(1700, indoor=indoor, cut_short_burn_ends=(1045.0, 1690.0)))
+    assert budget.status == PWMStatus.OFF
+
+
+def test_a_broken_block_owes_nothing_while_the_room_is_warm() -> None:
+    # The sun and an air conditioner kept the room above target while the boiler cut out
+    budget = HeatBudget(heat_loss_kw_per_k=0.09)
+    broken_block(budget, 22.3)
+    assert budget._credit <= 0.0
+
+
+def test_a_broken_block_keeps_what_it_owes_while_the_room_is_short() -> None:
+    budget = HeatBudget(heat_loss_kw_per_k=0.09)
+    broken_block(budget, 21.8)
+    assert budget._credit > 1.0
+
+
+def test_lost_flames_owe_nothing_while_the_room_is_warm() -> None:
+    budget = HeatBudget(heat_loss_kw_per_k=0.09)
+    budget.update(inputs(1000, indoor=22.3))
+    budget.update(inputs(1030, indoor=22.3, flame_active=True))
+    budget._credit = 1.0
+    budget.update(inputs(1600, indoor=22.3, flame_loss_ends=(1100.0, 1200.0, 1300.0, 1400.0)))
+    assert budget.status == PWMStatus.OFF
+    assert budget._credit <= 0.0

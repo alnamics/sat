@@ -943,6 +943,7 @@ class HeatBudget:
             _LOGGER.info("The boiler cut out %d burns; ending the heat block.", cut_short)
             # The water could not take the heat, so do not push the rest straight after
             self._credit = min(self._credit, self._minimum_power * self._period / 7200)
+            self._drop_owed_heat_when_warm(inputs)
             self._block_target = 0.0
             self._end_block(now)
             return
@@ -954,6 +955,7 @@ class HeatBudget:
                 "the heat not delivered carries over to the next block.",
                 losses,
             )
+            self._drop_owed_heat_when_warm(inputs)
             self._block_target = 0.0
             self._end_block(now)
             return
@@ -961,6 +963,21 @@ class HeatBudget:
         if self._planned_on < self._period and self._block_delivered >= self._block_target:
             self._block_target = 0.0
             self._end_block(now)
+
+    def _drop_owed_heat_when_warm(self, inputs: HeatBudgetInputs) -> None:
+        """Forget the heat a broken block owed while the room is above its target anyway.
+
+        Free heat (sun, an air conditioner, people) has covered what the boiler could not
+        deliver; carried over it would make the next blocks long while the room is warm.
+        """
+        target = self._effective_target
+        if inputs.indoor is not None and target is not None and inputs.indoor > target:
+            if self._credit > 0:
+                _LOGGER.info(
+                    "Heat budget: the room is above its target, the %.2f kWh owed is dropped.",
+                    self._credit,
+                )
+            self._credit = min(self._credit, 0.0)
 
     def _end_block(self, now: float) -> None:
         if self._block_active:

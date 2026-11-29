@@ -141,14 +141,60 @@ def test_a_cut_out_after_a_reheat_and_a_burn_off_phase_are_not_learned() -> None
     assert guard.attributes["flow_guard_sets"] == {}
 
 
-def test_a_long_burn_counts_while_it_burns() -> None:
+def test_a_long_burn_counts_once_it_has_ended() -> None:
     guard = FlowGuard()
     guard.update(0.0, flame=True, hot_water=False, on_phase=True, loops=KIDS_AND_LIVING)
     guard.update(200.0, flame=True, hot_water=False, on_phase=True, loops=KIDS_AND_LIVING)
+    assert guard.attributes["flow_guard_sets"] == {}
+    # The on-phase ends first and the boiler burns on a few minutes: still taken, once
+    guard.update(1500.0, flame=True, hot_water=False, on_phase=False, loops=KIDS_AND_LIVING)
+    guard.update(1700.0, flame=False, hot_water=False, on_phase=False, loops=KIDS_AND_LIVING)
     assert guard.attributes["flow_guard_sets"]["climate.kids,climate.living"] == [1.0, 0.0]
-    # Its end does not count it twice
-    guard.update(1500.0, flame=False, hot_water=False, on_phase=True, loops=KIDS_AND_LIVING)
-    assert guard.attributes["flow_guard_sets"]["climate.kids,climate.living"] == [1.0, 0.0]
+
+
+def test_a_burn_that_turns_to_hot_water_teaches_nothing() -> None:
+    # The boiler switches to its cylinder 3 minutes in, without a flag the guard would see
+    # before: the flame tracker only tells it from the water a little later
+    guard = FlowGuard()
+    guard.update(0.0, flame=True, hot_water=False, on_phase=True, loops=KIDS)
+    guard.update(240.0, flame=True, hot_water=False, on_phase=True, loops=KIDS)
+    guard.update(300.0, flame=True, hot_water=True, on_phase=True, loops=KIDS)
+    guard.update(700.0, flame=False, hot_water=False, on_phase=True, loops=KIDS)
+    assert guard.attributes["flow_guard_sets"] == {}
+
+
+def test_the_morning_of_29_november_makes_the_kids_room_alone_wait() -> None:
+    # Only the children's room loop open from 11:00: two burns turned into hidden cylinder
+    # reheats, the rest cut out within seconds, every ten minutes
+    guard = FlowGuard()
+    t = 11 * 3600.0
+
+    def step(at: float, *, flame: bool, hot_water: bool = False) -> None:
+        guard.update(t + at, flame=flame, hot_water=hot_water, on_phase=True, loops=KIDS)
+
+    step(3 * 60 + 51, flame=True)  # 11:03:51, turns to a reheat at about 11:08
+    step(8 * 60, flame=True, hot_water=True)
+    step(15 * 60 + 28, flame=False)
+    # 11:34:56, 11:45:31 and 12:22:27 cut out after 12-32 s; those at 11:17, 11:24 and 12:11
+    # came right after a reheat and say nothing of the flow
+    for minute in (34.93, 45.52, 82.45):
+        step(minute * 60, flame=True)
+        step(minute * 60 + 20, flame=False)
+    assert guard.too_little_flow(KIDS)
+    # The block at 13:03 waits for another loop
+    guard.update(t + 110 * 60, flame=False, hot_water=False, on_phase=False, loops=KIDS)
+    assert guard.wait(t + 123 * 60, flame=False, loops=KIDS)
+
+
+def test_half_of_the_ignitions_cut_out_is_enough_to_wait() -> None:
+    guard = FlowGuard()
+    now = 0.0
+    for seconds in (1500, 15, 1500, 15):
+        now = ignition(guard, now, KIDS, seconds)
+    # The saved state of 29 November: 2.95 ignitions, 1.64 of them cut out
+    attempts, cut_outs = guard.attributes["flow_guard_sets"]["climate.kids"]
+    assert 0.5 <= cut_outs / attempts < 0.6
+    assert guard.too_little_flow(KIDS)
 
 
 def test_good_ignitions_clear_a_set_again() -> None:
