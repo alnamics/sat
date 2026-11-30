@@ -32,7 +32,7 @@ Ta strona pokazuje na jednym konkretnym mieszkaniu, co SAT robi z kotłem: kiedy
 | Ogrzewanie | podłogówka w wylewce, 8 pętli |
 | Pętle | 2 zawsze otwarte (korytarz i łazienka), pozostałe z siłownikami Afriso (5–6 minut) pod 4 termostatami Heatit Z-Temp2 |
 | Połączenie | OpenTherm Gateway (OTGW) z modułem Ethernet, przez port szeregowy |
-| Termostat | De Dietrich AD289 iSense na OpenTherm, przez bramkę; jego temperatura (0,1 °C) to główny czujnik SAT |
+| Termostat | De Dietrich AD289 iSense na OpenTherm, przez bramkę, w przedsionku na piętrze; jego temperatura (0,1 °C) to główny czujnik SAT |
 
 Parametry kotła (numer z iSense; na panelu kotła o jeden większy). SAT odczytuje je przez OpenTherm (sensor *Identyfikatory OpenTherm*):
 
@@ -113,7 +113,7 @@ Termostaty Z-Temp2 działają jak ograniczniki (sypialnia 22 °C, reszta 23 °C)
 - [ochrony zapłonu](mpx.md#ochrona-zapłonu): przy jakich zestawach otwartych pętli płynie za mało wody;
 - pomiaru pętli (`sat.measure_loops`).
 
-**Za mało wody.** 27 listopada salon i sypialnia przez cały dzień miały temperaturę z nastaw swoich termostatów i oprócz korytarza i łazienki otwarta była tylko pętla pokoju dziecięcego. Przez kocioł płynęło 10–11 l/min zamiast 13–18, zasilanie skakało z 31 do 50 °C w 15 sekund po każdym zapłonie i 25 z 27 zapłonów zgasło na granicy 45 °C (P15), za każdym razem z 10 minutami czekania. Pokój i tak trzymał 21,8–22,1 °C, bo budżet nadrabiał ciepło długimi paleniami, gdy tylko otworzyła się któraś pętla, ale kocioł miał dwa razy więcej startów. SAT uczy się teraz takich zestawów zaworów i pozwala blokowi czekać do 45 minut na kolejną pętlę. Termostaty, które przy temperaturze równej nastawie przełączają się co minutę (tak robiły dwa z nich), w ogóle nie otwierają pętli, bo siłownik potrzebuje 5–6 minut; prawdziwym lekarstwem jest większa histereza Z-Temp2, nastawy ograniczników o stopień wyżej albo szybsza pompa lub zawór upustowy.
+**Za mało wody.** 27 listopada salon i sypialnia przez cały dzień miały temperaturę z nastaw swoich termostatów i oprócz korytarza i łazienki otwarta była tylko pętla pokoju dziecięcego. Przez kocioł płynęło 10–11 l/min zamiast 13–18, zasilanie skakało z 31 do 50 °C w 15 sekund po każdym zapłonie i 25 z 27 zapłonów zgasło na granicy 45 °C (P15), za każdym razem z 10 minutami czekania. Pokój i tak trzymał 21,8–22,1 °C, bo budżet nadrabiał ciepło długimi paleniami, gdy tylko otworzyła się któraś pętla, ale kocioł miał dwa razy więcej startów. SAT uczy się teraz takich zestawów zaworów i tego, o ile ich woda nagrzewa się przy zapłonie (około 19 K przy samym pokoju dziecięcym), i pozwala blokowi czekać do 45 minut na kolejną pętlę albo na wystygnięcie wody do około 27 °C, skąd zapłon mieści się w limicie kotła. Termostaty, które przy temperaturze równej nastawie przełączają się co minutę (tak robiły dwa z nich), w ogóle nie otwierają pętli, bo siłownik potrzebuje 5–6 minut; prawdziwym lekarstwem jest większa histereza Z-Temp2, nastawy ograniczników o stopień wyżej albo szybsza pompa lub zawór upustowy.
 
 ## Wilgotność
 
@@ -140,7 +140,7 @@ Wartości z 27 listopada (−2 °C na zewnątrz, wiatr 18 km/h):
 | `flue_return_gap` | 2,8 K | czysty wymiennik, pełna kondensacja |
 | *Szacowana sprawność kotła* | około 96 % | powrót 28–32 °C |
 | *Prędkość wentylatora* | 19–58 Hz | 19 Hz to minimum, 58 Hz zapłon |
-| *Estimated water flow* | 10–18 l/min | 10–11 przy jednej otwartej pętli pokojowej, 13–18 przy większej liczbie |
+| *Estimated water flow* | 10–18 l/min | 10–11 przy jednej otwartej pętli pokojowej, 14–16 przy dwóch do czterech; między paleniami nieznany |
 | *Moc kotła* | 5,28 kW | 33 kW × 16 % minimalnej modulacji, jak podaje kocioł |
 | *Identyfikatory OpenTherm* | 28 | identyfikatory, na które kocioł odpowiada; atrybuty: parametry kotła i kody usterek |
 

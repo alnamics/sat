@@ -32,7 +32,7 @@ This page follows one flat to show what SAT does with the boiler: when and how l
 | Heating | screed underfloor heating, 8 loops |
 | Loops | 2 always open (hallway and bathroom), the rest with Afriso actuators (5–6 minutes) under 4 Heatit Z-Temp2 thermostats |
 | Connection | OpenTherm Gateway (OTGW) with an Ethernet module, as serial |
-| Thermostat | De Dietrich AD289 iSense on OpenTherm, through the gateway; its temperature (tenths of a degree) is SAT's main sensor |
+| Thermostat | De Dietrich AD289 iSense on OpenTherm, through the gateway; in the upstairs vestibule; its temperature (tenths of a degree) is SAT's main sensor |
 
 Boiler parameters (numbered as on the iSense; one higher on the boiler panel). SAT reads them over OpenTherm (*OpenTherm IDs* sensor):
 
@@ -113,7 +113,7 @@ The Z-Temp2 thermostats act as limiters (bedroom 22 °C, the rest 23 °C), SAT c
 - the [ignition protection](mpx.md#ignition-protection): which sets of open loops let too little water through;
 - the loop measurement (`sat.measure_loops`).
 
-**Too little water.** On 27 November the living room and the bedroom sat at their thermostats' targets all day and only the children's room loop stayed open besides the hallway and bathroom. The boiler moved 10–11 l/min instead of 13–18, the flow jumped from 31 to 50 °C within 15 seconds of each ignition, and 25 of 27 ignitions cut out at the 45 °C ceiling (P15), each followed by a 10 minute wait. The room still held 21.8–22.1 °C, because the budget made the heat up in long burns once a loop opened, but the boiler made twice the starts. SAT now learns such valve sets and lets a block wait up to 45 minutes for another loop. Thermostats that switch every minute when their room sits at the target (as two of these did) do not open their loop at all, as the actuators need 5–6 minutes; a wider hysteresis on the Z-Temp2, setting the limiters a degree higher, or a faster pump or a bypass are the real cures.
+**Too little water.** On 27 November the living room and the bedroom sat at their thermostats' targets all day and only the children's room loop stayed open besides the hallway and bathroom. The boiler moved 10–11 l/min instead of 13–18, the flow jumped from 31 to 50 °C within 15 seconds of each ignition, and 25 of 27 ignitions cut out at the 45 °C ceiling (P15), each followed by a 10 minute wait. The room still held 21.8–22.1 °C, because the budget made the heat up in long burns once a loop opened, but the boiler made twice the starts. SAT now learns such valve sets and how far their water rises at an ignition (about 19 K with the children's room alone), and lets a block wait up to 45 minutes for another loop or for the water to cool to about 27 °C, from where the ignition stays within the boiler's limit. Thermostats that switch every minute when their room sits at the target (as two of these did) do not open their loop at all, as the actuators need 5–6 minutes; a wider hysteresis on the Z-Temp2, setting the limiters a degree higher, or a faster pump or a bypass are the real cures.
 
 ## Humidity
 
@@ -140,7 +140,7 @@ Values from 27 November (−2 °C outside, wind 18 km/h):
 | `flue_return_gap` | 2.8 K | clean heat exchanger, full condensing |
 | *Estimated boiler efficiency* | about 96 % | return at 28–32 °C |
 | *Fan speed* | 19–58 Hz | 19 Hz is the minimum, 58 Hz ignition |
-| *Estimated water flow* | 10–18 l/min | 10–11 with one room loop open, 13–18 with more |
+| *Estimated water flow* | 10–18 l/min | 10–11 with one room loop open, 14–16 with two to four; unknown between burns |
 | *Boiler power* | 5.28 kW | 33 kW × 16 % minimum modulation, as the boiler reports |
 | *OpenTherm IDs* | 28 | the data IDs the boiler answers; attributes hold its parameters and fault codes |
 
