@@ -1,5 +1,7 @@
 """The flow guard learns which open valves cut ignitions out and lets a block wait."""
 
+import pytest
+
 from custom_components.sat.flow_guard import (
     AFTER_HOT_WATER_SECONDS,
     LOOP_SETTLE_SECONDS,
@@ -230,3 +232,134 @@ def test_a_shorter_or_no_wait_can_be_set() -> None:
 
 def test_the_default_wait_is_45_minutes() -> None:
     assert FlowGuard().maximum_wait_seconds == 45 * 60
+
+
+def hot_ignition(
+    guard: FlowGuard,
+    now: float,
+    loops: frozenset[str],
+    seconds: float,
+    *,
+    water: float,
+    peak: float,
+    end_phase: bool = True,
+) -> float:
+    """Light from water at this temperature, reach the peak within seconds, burn this long."""
+    guard.update(
+        now,
+        flame=False,
+        hot_water=False,
+        on_phase=True,
+        loops=loops,
+        flow=water + 0.2,
+        return_temperature=water,
+    )
+    guard.update(now + 1, flame=True, hot_water=False, on_phase=True, loops=loops, flow=water)
+    guard.update(
+        now + 1 + min(seconds - 1, 20),
+        flame=True,
+        hot_water=False,
+        on_phase=True,
+        loops=loops,
+        flow=peak,
+    )
+    guard.update(
+        now + 1 + seconds,
+        flame=False,
+        hot_water=False,
+        on_phase=True,
+        loops=loops,
+        flow=peak - 10,
+        return_temperature=water + 3,
+    )
+    if end_phase:
+        guard.update(now + seconds + 2, flame=False, hot_water=False, on_phase=False, loops=loops)
+    return now + seconds + 600
+
+
+def test_the_rise_of_an_ignition_is_learned_per_valve_set() -> None:
+    guard = FlowGuard()
+    now = hot_ignition(guard, 0.0, KIDS, 26, water=30.4, peak=49.4)
+    assert guard.ignition_rise(KIDS) == pytest.approx(19.0)
+    now = hot_ignition(guard, now, KIDS, 4495, water=26.2, peak=46.3)
+    # Each ignition weighs a fifth
+    assert guard.ignition_rise(KIDS) == pytest.approx(19.0 * 0.8 + 20.1 * 0.2)
+    assert guard.ignition_rise(KIDS_AND_LIVING) is None
+    assert guard.attributes["flow_guard_ignition_rise"]["climate.kids"] == pytest.approx(
+        19.2, abs=0.05
+    )
+
+
+def test_the_evening_of_29_november_waits_for_the_water_to_cool() -> None:
+    # The kids' room alone: cut out from 30.4 °C, taken from 26.2 °C after a long wait, which
+    # brought its share of cut-outs under a half; at 19:04 it lit from 30.4 °C and cut out again
+    guard = FlowGuard()
+    now = 0.0
+    for _ in range(2):
+        now = hot_ignition(guard, now, KIDS, 26, water=30.4, peak=49.4)
+    now = hot_ignition(guard, now, KIDS, 4495, water=26.2, peak=46.3)
+    now = hot_ignition(guard, now, KIDS, 4495, water=26.4, peak=46.3)
+    assert not guard.too_little_flow(KIDS)
+
+    # The rise says an ignition from 30.4 °C reaches 49 °C against 45 °C: it waits
+    assert guard.wait(now, flame=False, loops=KIDS, water=30.4, setpoint=45.0)
+    assert guard.wait(now + 600, flame=False, loops=KIDS, water=28.0, setpoint=45.0)
+    # Cooled to where the rise stays within 2 K of the setpoint: it goes ahead
+    assert not guard.wait(now + 1200, flame=False, loops=KIDS, water=26.9, setpoint=45.0)
+    assert guard.release_reason == "cooled"
+    assert guard.waits == 1
+
+
+def test_a_cut_out_in_the_middle_of_a_block_holds_the_boiler() -> None:
+    # 19:04, 19:14 and 19:25: after the first cut-out the boiler relit by itself twice
+    guard = FlowGuard()
+    now = 0.0
+    for _ in range(2):
+        now = hot_ignition(guard, now, KIDS, 4495, water=26.2, peak=46.3)
+    assert not guard.wait(now, flame=False, loops=KIDS, water=30.4, setpoint=45.0)
+
+    now = hot_ignition(guard, now, KIDS, 26, water=30.4, peak=49.4, end_phase=False)
+    # Still the same on-phase: the guard holds before the boiler's own relight
+    assert guard.wait(now, flame=False, loops=KIDS, water=36.0, setpoint=45.0)
+    assert guard.wait(now + 300, flame=False, loops=KIDS, water=31.0, setpoint=45.0)
+    # The living room opens: that set never cut out, the ignition goes ahead
+    assert not guard.wait(now + 400, flame=False, loops=KIDS_AND_LIVING, water=31.0, setpoint=45.0)
+    assert guard.release_reason == "loop"
+
+
+def test_a_set_that_never_cut_out_lights_from_warm_water() -> None:
+    guard = FlowGuard()
+    now = 0.0
+    for _ in range(3):
+        now = hot_ignition(guard, now, KIDS_AND_LIVING, 1400, water=30.3, peak=47.0)
+    assert not guard.wait(now, flame=False, loops=KIDS_AND_LIVING, water=33.0, setpoint=45.0)
+    assert guard.waits == 0
+
+
+def test_the_waits_of_one_block_together_stay_within_the_limit() -> None:
+    guard = FlowGuard()
+    now = 0.0
+    for _ in range(2):
+        now = hot_ignition(guard, now, KIDS, 26, water=30.4, peak=49.4)
+
+    assert guard.wait(now, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    # Lights after 40 minutes, cuts out again: only 5 minutes of waiting are left
+    guard.update(now + 2400, flame=False, hot_water=False, on_phase=True, loops=KIDS, flow=27.0)
+    assert not guard.wait(now + 2400, flame=False, loops=KIDS, water=26.5, setpoint=45.0)
+    now = hot_ignition(guard, now + 2401, KIDS, 26, water=26.5, peak=48.0, end_phase=False)
+    assert guard.wait(now, flame=False, loops=KIDS, water=34.0, setpoint=45.0)
+    assert guard.wait(now + 299, flame=False, loops=KIDS, water=31.0, setpoint=45.0)
+    assert not guard.wait(now + 300, flame=False, loops=KIDS, water=31.0, setpoint=45.0)
+    assert guard.release_reason == "limit"
+
+
+def test_the_learned_rises_survive_a_restart() -> None:
+    guard = FlowGuard()
+    hot_ignition(guard, 0.0, KIDS, 26, water=30.4, peak=49.4)
+    attributes = guard.attributes
+
+    restored = FlowGuard()
+    restored.restore(attributes["flow_guard_sets"], attributes["flow_guard_ignition_rise"])
+    assert restored.ignition_rise(KIDS) == pytest.approx(19.0)
+    restored.restore({}, {"climate.kids": "hot", 3: 1.0})
+    assert restored.ignition_rise(KIDS) == pytest.approx(19.0)

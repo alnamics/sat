@@ -55,8 +55,11 @@ CAPACITY_TIME_CONSTANT_BOUNDS = (30.0, 120.0)
 CAPACITY_REFIT_WEIGHT = 24.0
 # Hours without any space heating in a row: through such a pause the free heat of sun, people
 # and appliances keeps the house warm and reads as a large capacity and a small heat loss, so
-# while the day holds one the balance, the sun and the wind are not learned
+# those hours and the ones the screed takes to catch up after them are left out of the balance,
+# the sun and the wind. Leaving out the whole day instead stopped all learning for a day after
+# every sunny afternoon
 CAPACITY_PAUSE_HOURS = 4
+PAUSE_SETTLE_HOURS = 3
 # A room falling this fast is being aired: that hour and the next one teach nothing about the
 # house, as the heat that went out of the window looks like a bigger loss, wind or a light house
 AIRING_DROP_K = 0.3
@@ -685,6 +688,7 @@ class HeatBudget:
 
     @property
     def attributes(self) -> dict[str, Any]:
+        learning_paused, learning_paused_until = self._learning_pause()
         return {
             "heat_budget_ready": self.ready,
             "heat_loss_w_per_k": round(self.heat_loss * 1000),
@@ -701,6 +705,8 @@ class HeatBudget:
             "heat_budget_target": self._effective_target,
             "preheat_hours_per_k": round(self._preheat.theta[0], 2),
             "learning_samples": self._learner.updates,
+            "learning_paused": learning_paused,
+            "learning_paused_until": learning_paused_until,
             "heat_budget_overloaded": self._overloaded,
             "heat_budget_room_too_warm": self._surplus,
             "heat_budget_coasting": self._coasting,
@@ -1142,13 +1148,15 @@ class HeatBudget:
 
     def _fit_parameters(self) -> None:
         # heat + S * sun = H * kelvin_hours + stored
-        dark = [h for h in self._hours if h.sun_hours <= DARK_SUN_HOURS]
-        sunny = [h for h in self._hours if h.sun_hours > SUNNY_HOUR_SUN_HOURS]
-        new_sun = bool(self._hours) and self._hours[-1].sun_hours > SUNNY_HOUR_SUN_HOURS
-        if self._long_pause():
-            # Free heat carried the house through the pause; nothing here tells it apart
+        # Free heat carried the house through a long pause; nothing here tells it apart
+        hours = self._learnable_hours()
+        if not hours or hours[-1] is not self._hours[-1]:
+            # The newest hour is a pause or its catching up: it brings nothing new to fit
             self._clamp_parameters()
             return
+        dark = [h for h in hours if h.sun_hours <= DARK_SUN_HOURS]
+        sunny = [h for h in hours if h.sun_hours > SUNNY_HOUR_SUN_HOURS]
+        new_sun = hours[-1].sun_hours > SUNNY_HOUR_SUN_HOURS
         if len(dark) >= LEARNING_MINIMUM_DARK_HOURS:
             heat, kelvin_hours, _ = _balance(dark, 0.0)
             if (
@@ -1173,7 +1181,7 @@ class HeatBudget:
         if (
             self._learner.updates > 0
             and self._wind_mean is not None
-            and not any(h.cut_outs for h in self._hours)
+            and not any(h.cut_outs for h in hours)
         ):
             self._fit_wind([h for h in dark if h.has_wind])
         self._clamp_parameters()
@@ -1202,14 +1210,46 @@ class HeatBudget:
             step(1, warming * weight, (heat - self.heat_loss * kelvin_hours) * weight)
         learner.updates += 1
 
-    def _long_pause(self) -> bool:
-        """Return True while the day of hours holds a long run of hours without heating."""
+    def _paused_hours(self) -> list[bool]:
+        """Mark each hour of the day that is a long pause or the catching up after one."""
+        hours = list(self._hours)
+        marks = [False] * len(hours)
         run = 0
-        for hour in self._hours:
-            run = run + 1 if hour.heat_kwh <= 0 else 0
+        for index, hour in enumerate(hours):
+            if hour.heat_kwh > 0:
+                run = 0
+                continue
+            run += 1
             if run >= CAPACITY_PAUSE_HOURS:
-                return True
-        return False
+                end = min(index + 1 + PAUSE_SETTLE_HOURS, len(hours))
+                for marked in range(index + 1 - run, end):
+                    marks[marked] = True
+        return marks
+
+    def _learnable_hours(self) -> list[_Hour]:
+        """Return the hours of the day outside long pauses and the catching up after them."""
+        return [
+            hour
+            for hour, paused in zip(self._hours, self._paused_hours(), strict=True)
+            if not paused
+        ]
+
+    def _learning_pause(self) -> tuple[bool, str | None]:
+        """Return whether a long pause holds the learning, and until when once heating is back.
+
+        While the pause itself runs the end is not known yet: it is the heating resuming.
+        """
+        marks = self._paused_hours()
+        if not marks or not marks[-1]:
+            return False, None
+        hours = list(self._hours)
+        last_pause = max(
+            index for index, hour in enumerate(hours) if marks[index] and hour.heat_kwh <= 0
+        )
+        if last_pause == len(hours) - 1 or (wall := hours[last_pause].wall_end) is None:
+            return True, None
+        until = wall + PAUSE_SETTLE_HOURS * SECONDS_PER_HOUR
+        return True, datetime.fromtimestamp(until, UTC).isoformat()
 
     def _track_wind(self, hour: _Hour) -> None:
         """Average the hourly wind over the last days: the wind effect is measured from there."""

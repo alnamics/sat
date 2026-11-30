@@ -974,6 +974,67 @@ def test_a_long_pause_with_free_heat_does_not_take_up_the_capacity() -> None:
     assert budget.heat_loss == pytest.approx(0.088, abs=0.004)
 
 
+def test_learning_goes_on_three_hours_after_a_sunny_afternoon_pause() -> None:
+    # 29 November: no heating from 12:33 to 16:49 while the sun held the flat warm. Before, the
+    # whole day stopped learning until the pause left it (from 19:00 to 17:00 the next day)
+    budget = HeatBudget()
+    budget._learner.theta = [0.085, 6.5]
+    budget._learner.p = [[1e-4, 0.0], [0.0, 0.05]]
+    budget._learner.updates = 272
+    index = 0
+    for _ in range(20):
+        budget._hours.append(flat_hour(index, heat=0.085 * 23.0, indoor=21.0, warming=0.0))
+        budget._fit()
+        index += 1
+    for _ in range(4):
+        budget._hours.append(flat_hour(index, heat=0.0, indoor=21.4, warming=-0.05))
+        budget._fit()
+        index += 1
+    assert budget.attributes["learning_paused"]
+    assert budget.attributes["learning_paused_until"] is None
+    updates = budget._learner.updates
+
+    # Heating is back: the catching up of three hours is left out as well
+    for hour in range(3):
+        budget._hours.append(flat_hour(index, heat=0.085 * 23.0 + 1.0, indoor=21.0, warming=0.0))
+        budget._fit()
+        index += 1
+        assert budget._learner.updates == updates
+        if hour == 0:
+            until = budget.attributes["learning_paused_until"]
+            assert until == datetime.fromtimestamp(index - 2 + 3 * 3600.0, UTC).isoformat()
+    # The next hour is learned again, from the day without the pause
+    budget._hours.append(flat_hour(index, heat=0.085 * 23.0, indoor=21.0, warming=0.0))
+    budget._fit()
+    assert budget._learner.updates == updates + 1
+    assert not budget.attributes["learning_paused"]
+    assert budget.attributes["learning_paused_until"] is None
+    assert budget.heat_loss == pytest.approx(0.085, abs=0.003)
+
+
+def test_a_short_break_in_the_heating_is_still_learned() -> None:
+    budget = HeatBudget()
+    budget._learner.theta = [0.085, 6.5]
+    budget._learner.p = [[1e-4, 0.0], [0.0, 0.05]]
+    budget._learner.updates = 100
+    for index in range(24):
+        heat = 0.0 if 10 <= index < 13 else 0.085 * 23.0
+        budget._hours.append(flat_hour(index, heat=heat, indoor=21.0, warming=0.0))
+        budget._fit()
+    # Every hour once the day holds eight dark ones
+    assert budget._learner.updates == 100 + 24 - 7
+    assert not budget.attributes["learning_paused"]
+
+
+def test_the_learnable_hours_leave_out_the_pause_and_its_catching_up() -> None:
+    budget = HeatBudget()
+    heats = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 0.0, 1.0]
+    for index, heat in enumerate(heats):
+        budget._hours.append(flat_hour(index, heat=heat, indoor=21.0, warming=0.0))
+    kept = [hour.wall_end for hour in budget._learnable_hours()]
+    assert kept == [0.0, 1.0, 10.0, 11.0, 12.0]
+
+
 def test_one_unusual_hour_moves_the_capacity_about_once() -> None:
     # A single hour that reads as a heavy house stays in the day for 24 fits
     budget = HeatBudget()

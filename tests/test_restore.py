@@ -148,7 +148,7 @@ async def test_preset_none_after_restore_returns_to_the_custom_temperature(
     assert state.attributes["temperature"] == temperature
 
 
-async def test_the_water_flow_is_kept_across_a_restart(hass: HomeAssistant) -> None:
+async def test_the_last_water_flow_is_kept_across_a_restart(hass: HomeAssistant) -> None:
     flow_id = "sensor.mock_title_estimated_water_flow"
     mock_restore_cache_with_extra_data(
         hass,
@@ -162,6 +162,8 @@ async def test_the_water_flow_is_kept_across_a_restart(hass: HomeAssistant) -> N
 
     await setup_entry(hass)
 
+    # Unknown until a settled burn measures it; the last measured flow is kept
     state = hass.states.get(flow_id)
     assert state is not None
-    assert float(state.state) == 14.8
+    assert state.state == "unknown"
+    assert state.attributes["last_measured_flow"] == 14.8

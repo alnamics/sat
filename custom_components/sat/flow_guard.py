@@ -3,8 +3,11 @@
 With most room valves closed a combi boiler at its ignition power heats the little water that
 still flows by some 18 K within seconds and cuts out above its setpoint, then waits its
 anti-cycling time. When the boiler's highest setpoint is already in use there is no room to
-raise it, so the only cure is more water: the guard learns which sets of open room valves end
-the ignitions that way and lets a block wait for another valve to open, up to a limit.
+raise it, so the cure is more water or colder water: the guard learns which sets of open room
+valves end the ignitions that way and how far each set's water rises at an ignition, and lets a
+block wait, up to a limit, for another valve to open or for the water to cool so far that the
+rise stays below the setpoint. A cut-out in the middle of a block holds the boiler the same way,
+so it does not relight on its own into the next cut-out.
 """
 
 from __future__ import annotations
@@ -28,6 +31,14 @@ MAXIMUM_WAIT_SECONDS = 2700.0
 AFTER_HOT_WATER_SECONDS = 300.0
 # Only so many sets are kept
 MAXIMUM_SETS = 32
+# The rise of an ignition is the highest flow in its first this many seconds above the water
+# it started from (the colder of flow and return, as the pump has mixed them while it waited)
+RISE_SECONDS = 90.0
+# A set whose ignitions cut out at least this often (weighted) is judged by its rise: it lights
+# once the water plus that rise stays within this much above the setpoint. A Baxi board cut out
+# 4 K above it and let 2 K pass
+CUT_OUT_EVIDENCE = 0.5
+IGNITION_HEADROOM_K = 2.0
 
 
 # A thermal actuator takes minutes to open: a room valve counts as open once its thermostat has
@@ -69,12 +80,23 @@ class FlowGuard:
         self.maximum_wait_seconds = max(0.0, maximum_wait_seconds)
         # Weighted ignitions and cut-outs per set of open room valves
         self._sets: dict[str, list[float]] = {}
-        # When the heating burn started and its open valves; no valves to learn after hot water
+        # How far the water of each set rose at its ignitions, kelvin
+        self._rises: dict[str, float] = {}
+        # When the heating burn started, its open valves (none to learn after hot water), the
+        # water it started from and the highest flow of its first seconds
         self._burn: tuple[float, str | None] | None = None
+        self._burn_water: float | None = None
+        self._burn_peak: float | None = None
+        # The water before the flame lit
+        self._water: float | None = None
         self._hot_water_ended: float | None = None
         self._waiting_since: float | None = None
+        # Seconds this on-phase has waited already, over all its waits
+        self._waited = 0.0
         self._released = False
         self.waits = 0
+        # Why the last wait ended: "loop", "cooled" or "limit"
+        self.release_reason: str | None = None
 
     # ---------------------------------------------------------------- learning
 
@@ -86,8 +108,10 @@ class FlowGuard:
         hot_water: bool,
         on_phase: bool,
         loops: frozenset[str],
+        flow: float | None = None,
+        return_temperature: float | None = None,
     ) -> None:
-        """Follow the burns: when a heating burn starts and how long it lasted."""
+        """Follow the burns: when a heating burn starts, how far its water rose, how long."""
         if hot_water:
             self._hot_water_ended = now
             self._burn = None
@@ -96,7 +120,12 @@ class FlowGuard:
         if not on_phase:
             # A new on-phase may wait again
             self._waiting_since = None
+            self._waited = 0.0
             self._released = False
+
+        if not flame:
+            temperatures = [t for t in (flow, return_temperature) if t is not None]
+            self._water = min(temperatures) if temperatures else None
 
         if flame and self._burn is None and on_phase:
             after_hot_water = (
@@ -104,9 +133,16 @@ class FlowGuard:
                 and now - self._hot_water_ended <= AFTER_HOT_WATER_SECONDS
             )
             self._burn = (now, None if after_hot_water else _key(loops))
+            self._burn_water = self._water
+            self._burn_peak = flow
             # Lit: this block no longer waits
             self._released = True
-            self._waiting_since = None
+            self._stop_waiting(now)
+            return
+
+        if flame and self._burn is not None and flow is not None:
+            if now - self._burn[0] <= RISE_SECONDS:
+                self._burn_peak = flow if self._burn_peak is None else max(self._burn_peak, flow)
             return
 
         if not flame and self._burn is not None:
@@ -115,11 +151,21 @@ class FlowGuard:
             duration = now - started
             if key is None:
                 return
-            if duration < CUT_OUT_SECONDS and on_phase:
-                self._record(key, cut_out=True)
-            elif duration >= TAKEN_SECONDS:
-                # Taken, also when the on-phase ended first and the boiler burned on
-                self._record(key, cut_out=False)
+            cut_out = duration < CUT_OUT_SECONDS and on_phase
+            if cut_out or duration >= TAKEN_SECONDS:
+                # Taken also when the on-phase ended first and the boiler burned on
+                self._record(key, cut_out=cut_out)
+                self._learn_rise(key)
+            if cut_out:
+                # The boiler relights by itself after its anti-cycling time: hold it for water
+                self._released = False
+
+    def _learn_rise(self, key: str) -> None:
+        if self._burn_water is None or self._burn_peak is None:
+            return
+        rise = max(0.0, self._burn_peak - self._burn_water)
+        known = self._rises.get(key)
+        self._rises[key] = rise if known is None else known * MEMORY + rise * (1 - MEMORY)
 
     def _record(self, key: str, *, cut_out: bool) -> None:
         attempts, cut_outs = self._sets.get(key, [0.0, 0.0])
@@ -128,6 +174,7 @@ class FlowGuard:
             # Drop the set seen least
             least = min(self._sets, key=lambda name: self._sets[name][0])
             del self._sets[least]
+            self._rises.pop(least, None)
 
     def too_little_flow(self, loops: frozenset[str]) -> bool:
         """Return True if ignitions with these valves open were mostly cut out."""
@@ -136,23 +183,59 @@ class FlowGuard:
 
     # ----------------------------------------------------------------- waiting
 
-    def wait(self, now: float, *, flame: bool, loops: frozenset[str]) -> bool:
-        """Return True while an on-phase holds its ignition for another valve to open."""
+    def ignition_rise(self, loops: frozenset[str]) -> float | None:
+        """Return how far the water rose at the ignitions with these valves open."""
+        return self._rises.get(_key(loops))
+
+    def wait(
+        self,
+        now: float,
+        *,
+        flame: bool,
+        loops: frozenset[str],
+        water: float | None = None,
+        setpoint: float | None = None,
+    ) -> bool:
+        """Return True while an on-phase holds its ignition for a valve to open or water to cool.
+
+        A set that cut ignitions out is judged by its rise once that is known: the ignition goes
+        ahead as soon as the water plus the rise stays within the headroom above the setpoint,
+        and waits while it would not, also when the set's share of cut-outs is still small.
+        """
         if flame or self._released or self.maximum_wait_seconds <= 0:
             return False
-        if not self.too_little_flow(loops):
+
+        attempts, cut_outs = self._sets.get(_key(loops), [0.0, 0.0])
+        rise = self._rises.get(_key(loops))
+        if cut_outs >= CUT_OUT_EVIDENCE and rise is not None and setpoint is not None:
+            hold = water is None or water + rise > setpoint + IGNITION_HEADROOM_K
+            reason = "cooled"
+        else:
+            hold = attempts >= MINIMUM_ATTEMPTS and cut_outs / attempts >= CUT_OUT_SHARE
+            reason = "loop"
+
+        if not hold:
             if self._waiting_since is not None:
-                self._released = True
-                self._waiting_since = None
+                self._release(now, reason)
             return False
         if self._waiting_since is None:
             self._waiting_since = now
+            self.release_reason = None
             self.waits += 1
-        if now - self._waiting_since >= self.maximum_wait_seconds:
-            self._released = True
-            self._waiting_since = None
+        if self._waited + now - self._waiting_since >= self.maximum_wait_seconds:
+            self._release(now, "limit")
             return False
         return True
+
+    def _release(self, now: float, reason: str) -> None:
+        self._released = True
+        self.release_reason = reason
+        self._stop_waiting(now)
+
+    def _stop_waiting(self, now: float) -> None:
+        if self._waiting_since is not None:
+            self._waited += now - self._waiting_since
+            self._waiting_since = None
 
     # ----------------------------------------------------------------- storage
 
@@ -164,9 +247,16 @@ class FlowGuard:
                 for key, (attempts, cut_outs) in self._sets.items()
             },
             "flow_guard_waits": self.waits,
+            "flow_guard_ignition_rise": {
+                key or "-": round(rise, 1) for key, rise in self._rises.items()
+            },
         }
 
-    def restore(self, sets: object) -> None:
+    def restore(self, sets: object, rises: object = None) -> None:
+        if isinstance(rises, dict):
+            for key, value in rises.items():
+                if isinstance(key, str) and isinstance(value, int | float):
+                    self._rises["" if key == "-" else key] = float(value)
         if not isinstance(sets, dict):
             return
         for key, value in sets.items():

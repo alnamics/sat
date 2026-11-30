@@ -277,6 +277,7 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             "mould_risk",
             "flow_guard_sets",
             "flow_guard_waits",
+            "flow_guard_ignition_rise",
             "airing",
             "boiler_temperature_cold",
             "boiler_temperature_derivative",
@@ -950,7 +951,9 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             self.presence.resume_away(monotonic())
 
         # The valve sets that cut ignitions out are known again at once
-        self.flow_guard.restore(attributes.get("flow_guard_sets"))
+        self.flow_guard.restore(
+            attributes.get("flow_guard_sets"), attributes.get("flow_guard_ignition_rise")
+        )
 
         # A boost that already ran this week is not repeated after a restart
         if self.hot_water_schedule is not None:
@@ -1641,26 +1644,61 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
         )
 
     def _wait_for_flow(self, *, on_phase: bool) -> bool:
-        """Return True while an on-phase waits for a room valve, as too little water flows."""
+        """Return True while an on-phase waits for a room valve or for its water to cool."""
         if not on_phase or not (self._radiators or self.areas.items()):
             self._flow_waiting = False
             return False
+        coordinator = self._coordinator
+        if self._flow_waiting and coordinator.hot_water_active:
+            # The boiler heats its cylinder meanwhile; the heating ignition still waits after it
+            return True
         loops = self._open_room_loops()
+        temperatures = [
+            t
+            for t in (coordinator.boiler_temperature, coordinator.return_temperature)
+            if t is not None
+        ]
+        water = min(temperatures) if temperatures else None
+        setpoint = min(self.minimum_setpoint_value, coordinator.maximum_setpoint)
         waiting = self.flow_guard.wait(
-            monotonic(), flame=self._coordinator.flame_active, loops=loops
+            monotonic(),
+            flame=coordinator.flame_active,
+            loops=loops,
+            water=water,
+            setpoint=setpoint,
         )
         if waiting != self._flow_waiting:
-            if waiting:
+            names = ", ".join(sorted(loops)) or "the always open loops"
+            rise = self.flow_guard.ignition_rise(loops)
+            if waiting and rise is not None and water is not None:
+                _LOGGER.info(
+                    "With only %s open the water rises %.0f K at an ignition; the heating "
+                    "ignition waits for the water to cool from %.1f°C or another loop to open "
+                    "(at most %d minutes).",
+                    names,
+                    rise,
+                    water,
+                    self.flow_guard.maximum_wait_seconds // 60,
+                )
+            elif waiting:
                 _LOGGER.info(
                     "Too little water flows with only %s open; the heating ignition waits "
-                    "for another loop to open (at most 45 minutes).",
-                    ", ".join(sorted(loops)) or "the always open loops",
+                    "for another loop to open (at most %d minutes).",
+                    names,
+                    self.flow_guard.maximum_wait_seconds // 60,
+                )
+            elif self.flow_guard.release_reason == "cooled" and water is not None:
+                _LOGGER.info(
+                    "The water cooled to %.1f°C; the heating ignition goes ahead with %s open.",
+                    water,
+                    names,
+                )
+            elif self.flow_guard.release_reason == "limit":
+                _LOGGER.info(
+                    "The heating ignition waited its longest; it goes ahead with %s open.", names
                 )
             else:
-                _LOGGER.info(
-                    "The heating ignition goes ahead with %s open.",
-                    ", ".join(sorted(loops)) or "the always open loops",
-                )
+                _LOGGER.info("The heating ignition goes ahead with %s open.", names)
             self._flow_waiting = waiting
         return waiting
 
@@ -2571,6 +2609,8 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
                 hot_water=hot_water,
                 on_phase=self.pwm.status == PWMStatus.ON,
                 loops=self._open_room_loops(),
+                flow=coordinator.boiler_temperature,
+                return_temperature=coordinator.return_temperature,
             )
 
         self.efficiency.update(
@@ -2701,6 +2741,11 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
     def water_flow(self) -> float | None:
         """The last estimated water flow of a settled space heating burn, in l/min."""
         return self._last_water_flow
+
+    @property
+    def current_water_flow(self) -> float | None:
+        """The water flow of the settled space heating burn running now, in l/min."""
+        return self._flow_sample
 
     @property
     def water_flow_details(self) -> dict[str, float | None]:

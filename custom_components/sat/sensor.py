@@ -347,7 +347,8 @@ class SatFlameStartsSensor(SatEntity, SensorEntity):
 class SatEstimatedWaterFlowSensor(SatClimateEntity, RestoreSensor):
     """Water flow through the heating system, from the burner power and the flow/return spread.
 
-    It is measured during settled space heating burns only and holds the last value between them,
+    It is measured during settled space heating burns only and is unknown between them, as the
+    pump then stands still or the loops change; the last measured flow stays in an attribute,
     also across a restart of Home Assistant.
     """
 
@@ -368,22 +369,27 @@ class SatEstimatedWaterFlowSensor(SatClimateEntity, RestoreSensor):
 
     @override
     async def async_added_to_hass(self) -> None:
-        if (last := await self.async_get_last_sensor_data()) is not None and isinstance(
-            last.native_value, int | float
-        ):
-            self._restored_flow = float(last.native_value)
+        if (last := await self.async_get_last_state()) is not None:
+            value = last.attributes.get("last_measured_flow")
+            if value is None:
+                # Saved before the flow was unknown between burns: the state was the last one
+                value = last.state
+            try:
+                self._restored_flow = float(value)
+            except TypeError, ValueError:
+                self._restored_flow = None
         await super().async_added_to_hass()
 
     @override
     def _update_attrs(self) -> None:
         flow = self._climate.water_flow
-        if flow is None:
-            # Until the first settled burn after a restart, keep the last measured flow
-            self._attr_native_value = self._restored_flow
-            return
-        self._restored_flow = None
-        self._attr_native_value = round(flow, 1)
-        self._attr_extra_state_attributes = dict(self._climate.water_flow_details)
+        last = round(flow, 1) if flow is not None else self._restored_flow
+        current = self._climate.current_water_flow
+        self._attr_native_value = round(current, 1) if current is not None else None
+        self._attr_extra_state_attributes = {
+            **self._climate.water_flow_details,
+            "last_measured_flow": last,
+        }
 
 
 class SatHeatNeedSensor(SatClimateEntity, SensorEntity):

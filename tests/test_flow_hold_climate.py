@@ -1,5 +1,6 @@
 """The climate holds a heating ignition with heating left enabled, so the pump runs."""
 
+import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import PropertyMock, patch
@@ -23,6 +24,7 @@ from custom_components.sat.fake import SatFakeCoordinator
 from tests.const import DEFAULT_USER_DATA
 
 if TYPE_CHECKING:
+    import pytest
     from freezegun.api import FrozenDateTimeFactory
     from homeassistant.core import HomeAssistant
 
@@ -127,6 +129,50 @@ async def test_a_block_waits_for_flow_with_heating_enabled(hass: HomeAssistant) 
         assert attributes is not None
         assert attributes["flow_guard_sets"] == {ROOM: [3.0, 3.0]}
         assert attributes["flow_guard_waits"] == 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_block_waits_for_its_water_to_cool_and_through_hot_water(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    entry = await setup(hass)
+    climate = entry.runtime_data.climate
+    coordinator = entry.runtime_data.coordinator
+    # With only this room open the water rose 15 K at the ignitions, which cut out
+    climate.flow_guard.restore({ROOM: [3.0, 3.0]}, {ROOM: 15.0})
+
+    with (
+        patch.object(SatFakeCoordinator, "flame_active", new_callable=PropertyMock) as flame,
+        patch.object(SatFakeCoordinator, "hot_water_active", new_callable=PropertyMock) as flagged,
+    ):
+        flame.return_value = False
+        flagged.return_value = False
+        caplog.set_level(logging.INFO)
+        await climate.async_control_heating_loop()
+        assert climate.pwm.status == PWMStatus.ON
+        assert coordinator.setpoint == MINIMUM_SETPOINT
+        assert "the water rises 15 K" in caplog.text
+
+        # The boiler heats its cylinder meanwhile: the heating ignition keeps waiting
+        flagged.return_value = True
+        flame.return_value = True
+        await climate.async_control_heating_loop()
+        assert climate._flow_waiting
+        assert "goes ahead" not in caplog.text
+
+        # Back from hot water, the water cools to where 15 K stays within 2 K of 57 °C
+        flagged.return_value = False
+        flame.return_value = False
+        await coordinator.async_set_boiler_temperature(43.5)
+        climate._relight_hold_since = None
+        climate._relight_hot_water_seen = False
+        await climate.async_control_heating_loop()
+        assert coordinator.setpoint == 57
+        assert "The water cooled to 43.5°C" in caplog.text
+        attributes = climate.extra_state_attributes
+        assert attributes is not None
+        assert attributes["flow_guard_ignition_rise"] == {ROOM: 15.0}
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 
