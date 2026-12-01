@@ -2711,6 +2711,7 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
                     temperature=float_value(state.attributes.get("current_temperature")),
                 )
             self.loop_monitor.update(now, readings, flow_sample)
+            self.loop_monitor.water_limited = self.flow_guard.water_limited
 
         if self.boiler_diagnostics is not None:
             self.boiler_diagnostics.update(

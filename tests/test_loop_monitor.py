@@ -75,9 +75,17 @@ def test_rotameter_advice_follows_room_temperatures_and_valves() -> None:
         now += 60
 
     assert monitor.advice("climate.a")[0] == "reduce"
-    assert monitor.advice("climate.c")[0] == "increase"
+    # Its valve never closes: the rotameter can only be fully open, which SAT cannot see
+    assert monitor.advice("climate.c") == ("open_fully", 0)
     assert monitor.advice("climate.b") == ("ok", 0)
-    assert monitor.rooms_to_adjust == 2
+    assert monitor.rooms_to_adjust == 1
+
+    # While ignitions cut out for too little water nothing is turned down
+    monitor.water_limited = True
+    assert monitor.advice("climate.a") == ("keep", 0)
+    assert monitor.advice("climate.c") == ("open_fully", 0)
+    assert monitor.rooms_to_adjust == 0
+    assert monitor.attributes["water_limited"] is True
 
 
 def test_the_totals_count_starts_hours_heat_and_degree_days() -> None:

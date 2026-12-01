@@ -208,6 +208,11 @@ class FlowGuard:
 
     # ----------------------------------------------------------------- waiting
 
+    @property
+    def water_limited(self) -> bool:
+        """Return True while some set of open valves cuts ignitions out for too little water."""
+        return any(cut_outs >= CUT_OUT_EVIDENCE for _, cut_outs in self._sets.values())
+
     def ignition_rise(self, loops: frozenset[str]) -> float | None:
         """Return how far the water rose at the ignitions with these valves open."""
         return self._rises.get(_key(loops))

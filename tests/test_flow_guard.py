@@ -494,3 +494,12 @@ def test_water_that_stays_too_warm_holds_the_ignition_with_one_try_in_six_hours(
         probe + MAXIMUM_WAIT_SECONDS, flame=False, loops=KIDS, water=30.0, setpoint=45.0
     )
     assert guard.release_reason == "limit"
+
+
+def test_cut_outs_mark_the_water_as_limited() -> None:
+    guard = FlowGuard()
+    assert not guard.water_limited
+    now = ignition(guard, 0.0, KIDS_AND_LIVING, 1500)
+    assert not guard.water_limited
+    ignition(guard, now, KIDS, 15)
+    assert guard.water_limited

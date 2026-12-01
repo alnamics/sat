@@ -4,7 +4,12 @@
 * how warm each room runs against the others over the last day;
 * how much water each loop carries, learned by regressing the estimated system flow on the
   open/closed pattern of the thermostats (the always-open loops end up in the base flow);
-* from that, a hint per room on whether its rotameter should go down or up.
+* from that, a hint per room on whether its rotameter should go down or be opened fully.
+
+While the boiler cuts ignitions out for too little water no loop is told to go down: the water
+it would take away is what the ignitions lack. A cold room whose valve is always open is told to
+open its rotameter fully; whether it already is, SAT cannot see, so that hint is not counted
+among the loops to rebalance.
 """
 
 from __future__ import annotations
@@ -76,6 +81,8 @@ class LoopMonitor:
         self._theta = [10.0] + [1.5] * len(self._names)
         self._p = [[100.0 if i == j else 0.0 for j in range(size)] for i in range(size)]
         self._flow_samples = 0
+        # Set while the boiler cuts ignitions out for too little water: nothing is turned down
+        self.water_limited = False
 
     @property
     def rooms(self) -> list[str]:
@@ -180,7 +187,11 @@ class LoopMonitor:
         return round(base, 1)
 
     def advice(self, name: str) -> tuple[str, int]:
-        """Return ("reduce" | "increase" | "ok" | "learning", percent) for a room's rotameter."""
+        """Return the hint for a room's rotameter, with a percent for "reduce".
+
+        "reduce", "keep" (would reduce, but the ignitions need the water), "open_fully",
+        "ok" or "learning".
+        """
         room = self._rooms[name]
         if self._observed_hours < MINIMUM_ADVICE_HOURS or room.open_share is None:
             return "learning", 0
@@ -192,6 +203,8 @@ class LoopMonitor:
         gap = sum(shares) / len(shares) - room.open_share
         closes_often = room.open_share < OPEN_SHARE_LIMIT and gap >= RELATIVE_SHARE_GAP
         if closes_often or offset > WARM_OFFSET:
+            if self.water_limited:
+                return "keep", 0
             percent = (
                 10
                 + 20 * max(offset - WARM_OFFSET, 0.0)
@@ -200,8 +213,8 @@ class LoopMonitor:
             return "reduce", int(min(30, round(percent / 5) * 5))
 
         if offset < COLD_OFFSET and room.open_share >= FULL_OPEN_SHARE:
-            percent = 10 + 20 * (COLD_OFFSET - offset)
-            return "increase", int(min(30, round(percent / 5) * 5))
+            # Its valve never closes: all its rotameter can do is be fully open
+            return "open_fully", 0
 
         return "ok", 0
 
@@ -209,6 +222,7 @@ class LoopMonitor:
     def attributes(self) -> dict[str, Any]:
         result: dict[str, Any] = {
             "base_flow_lpm": self.base_flow,
+            "water_limited": self.water_limited,
             "flow_samples": self._flow_samples,
         }
         for name in self._names:
@@ -226,4 +240,4 @@ class LoopMonitor:
 
     @property
     def rooms_to_adjust(self) -> int:
-        return sum(1 for name in self._names if self.advice(name)[0] in ("reduce", "increase"))
+        return sum(1 for name in self._names if self.advice(name)[0] == "reduce")
