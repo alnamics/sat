@@ -6,6 +6,7 @@ from custom_components.sat.flow_guard import (
     AFTER_HOT_WATER_SECONDS,
     LOOP_SETTLE_SECONDS,
     MAXIMUM_WAIT_SECONDS,
+    PROBE_SECONDS,
     FlowGuard,
     LoopTracker,
 )
@@ -363,3 +364,133 @@ def test_the_learned_rises_survive_a_restart() -> None:
     assert restored.ignition_rise(KIDS) == pytest.approx(19.0)
     restored.restore({}, {"climate.kids": "hot", 3: 1.0})
     assert restored.ignition_rise(KIDS) == pytest.approx(19.0)
+
+
+def test_a_short_cut_out_reads_its_peak_when_the_boiler_stops() -> None:
+    # 1 December, 16:43: lit from 29.7 °C, the flow the gateway reported while it burned was
+    # still low; the boiler stopped 19 s in at 49.6 °C
+    guard = FlowGuard()
+    guard.update(
+        0.0,
+        flame=False,
+        hot_water=False,
+        on_phase=True,
+        loops=KIDS,
+        flow=29.9,
+        return_temperature=29.7,
+    )
+    guard.update(1.0, flame=True, hot_water=False, on_phase=True, loops=KIDS, flow=29.9)
+    guard.update(8.0, flame=True, hot_water=False, on_phase=True, loops=KIDS, flow=40.0)
+    guard.update(20.0, flame=False, hot_water=False, on_phase=True, loops=KIDS, flow=49.6)
+    assert guard.ignition_rise(KIDS) == pytest.approx(19.9)
+
+
+def test_a_cut_out_never_makes_the_rise_smaller() -> None:
+    # The afternoon of 1 December: 18.5 K learned, then cut-outs read at 10 K took it to 14.8 K
+    # and SAT lit from 30.8 °C into two more cut-outs
+    guard = FlowGuard()
+    guard.restore({"climate.kids": [4.0, 2.0]}, {"climate.kids": 18.5})
+    for start in (0.0, 600.0, 1200.0):
+        guard.update(
+            start,
+            flame=False,
+            hot_water=False,
+            on_phase=True,
+            loops=KIDS,
+            flow=30.2,
+            return_temperature=30.1,
+            setpoint=45.0,
+        )
+        guard.update(
+            start + 1,
+            flame=True,
+            hot_water=False,
+            on_phase=True,
+            loops=KIDS,
+            flow=30.2,
+            setpoint=45.0,
+        )
+        guard.update(
+            start + 20, flame=False, hot_water=False, on_phase=True, loops=KIDS, setpoint=45.0
+        )
+    assert guard.ignition_rise(KIDS) == pytest.approx(18.5)
+    # Too warm to light: 30.8 + 18.5 is above 47 °C
+    guard.update(1900.0, flame=False, hot_water=False, on_phase=False, loops=KIDS)
+    assert guard.wait(1901.0, flame=False, loops=KIDS, water=30.8, setpoint=45.0)
+
+
+def test_a_cut_out_shows_the_rise_reached_past_the_limit() -> None:
+    # A cut-out read at only 10 K from 30 °C still went past 45 + 2 + 1 °C
+    guard = FlowGuard()
+    guard.update(
+        0.0,
+        flame=False,
+        hot_water=False,
+        on_phase=True,
+        loops=KIDS,
+        flow=30.0,
+        return_temperature=30.0,
+        setpoint=45.0,
+    )
+    guard.update(
+        1.0, flame=True, hot_water=False, on_phase=True, loops=KIDS, flow=30.0, setpoint=45.0
+    )
+    guard.update(
+        10.0, flame=True, hot_water=False, on_phase=True, loops=KIDS, flow=40.0, setpoint=45.0
+    )
+    guard.update(20.0, flame=False, hot_water=False, on_phase=True, loops=KIDS, setpoint=45.0)
+    assert guard.ignition_rise(KIDS) == pytest.approx(18.0)
+
+
+def test_water_that_stays_too_warm_holds_the_ignition_with_one_try_in_six_hours() -> None:
+    # The kids' room alone with the floor water at 30 °C and a rise of 19.5 K: lighting can
+    # only cut out. The first longest wait still tries, the next ones hold on
+    guard = FlowGuard()
+    guard.restore({"climate.kids": [4.8, 3.8]}, {"climate.kids": 19.5})
+
+    assert guard.wait(0.0, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    assert not guard.wait(MAXIMUM_WAIT_SECONDS, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    assert guard.release_reason == "limit"
+    assert not guard.holding_on
+
+    # A later block: past its longest wait it holds on, while the water stays at 30 °C
+    later = MAXIMUM_WAIT_SECONDS + 3600.0
+    guard.update(later - 1, flame=False, hot_water=False, on_phase=False, loops=KIDS)
+    assert guard.wait(later, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    assert guard.wait(
+        later + MAXIMUM_WAIT_SECONDS, flame=False, loops=KIDS, water=30.0, setpoint=45.0
+    )
+    assert guard.holding_on
+    assert guard.wait(later + 3 * 3600.0, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    # The water cools far enough after all: it lights
+    assert not guard.wait(
+        later + 3 * 3600.0 + 60, flame=False, loops=KIDS, water=27.4, setpoint=45.0
+    )
+    assert guard.release_reason == "cooled"
+    assert not guard.holding_on
+
+    # Another block holds on again; another loop opening lets it light at once
+    again = later + 4 * 3600.0
+    guard.update(again - 1, flame=False, hot_water=False, on_phase=False, loops=KIDS)
+    assert guard.wait(again, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    assert guard.wait(
+        again + MAXIMUM_WAIT_SECONDS, flame=False, loops=KIDS, water=30.0, setpoint=45.0
+    )
+    assert guard.holding_on
+    assert not guard.wait(
+        again + MAXIMUM_WAIT_SECONDS + 60,
+        flame=False,
+        loops=KIDS_AND_LIVING,
+        water=30.0,
+        setpoint=45.0,
+    )
+    assert guard.release_reason == "loop"
+
+    # Six hours after the last try a block tries once more, to learn the rise anew
+    probe = PROBE_SECONDS + MAXIMUM_WAIT_SECONDS + 1
+    guard.update(probe - 1, flame=False, hot_water=False, on_phase=False, loops=KIDS)
+    assert guard.wait(probe, flame=False, loops=KIDS, water=30.0, setpoint=45.0)
+    assert not guard.wait(
+        probe + MAXIMUM_WAIT_SECONDS, flame=False, loops=KIDS, water=30.0, setpoint=45.0
+    )
+    assert guard.release_reason == "limit"

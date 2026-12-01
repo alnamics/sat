@@ -39,6 +39,14 @@ RISE_SECONDS = 90.0
 # 4 K above it and let 2 K pass
 CUT_OUT_EVIDENCE = 0.5
 IGNITION_HEADROOM_K = 2.0
+# A cut-out shows the water rose past the boiler's limit, at least this far above the headroom:
+# its rise is never read lower than that, as a burn of 20 seconds may end before the reported
+# flow reaches its peak (a learned 18.5 K fell to 14.8 K that way, and two more burns cut out)
+CUT_OUT_RISE_MARGIN_K = 1.0
+# Where the water cannot cool far enough the wait no longer ends in a sure cut-out: it holds
+# on, and only one ignition in this many seconds tries again, so the rise is learned anew once
+# the loops let more water through
+PROBE_SECONDS = 6 * 3600.0
 
 
 # A thermal actuator takes minutes to open: a room valve counts as open once its thermostat has
@@ -97,6 +105,10 @@ class FlowGuard:
         self.waits = 0
         # Why the last wait ended: "loop", "cooled" or "limit"
         self.release_reason: str | None = None
+        # When each set last lit after its longest wait although its water stayed too warm
+        self._probes: dict[str, float] = {}
+        # The wait went past its limit and holds on, as lighting would cut out
+        self.holding_on = False
 
     # ---------------------------------------------------------------- learning
 
@@ -110,6 +122,7 @@ class FlowGuard:
         loops: frozenset[str],
         flow: float | None = None,
         return_temperature: float | None = None,
+        setpoint: float | None = None,
     ) -> None:
         """Follow the burns: when a heating burn starts, how far its water rose, how long."""
         if hot_water:
@@ -122,6 +135,7 @@ class FlowGuard:
             self._waiting_since = None
             self._waited = 0.0
             self._released = False
+            self.holding_on = False
 
         if not flame:
             temperatures = [t for t in (flow, return_temperature) if t is not None]
@@ -151,20 +165,31 @@ class FlowGuard:
             duration = now - started
             if key is None:
                 return
+            if flow is not None and duration <= RISE_SECONDS:
+                # The flow the boiler stopped at is the peak of a short burn
+                self._burn_peak = flow if self._burn_peak is None else max(self._burn_peak, flow)
             cut_out = duration < CUT_OUT_SECONDS and on_phase
             if cut_out or duration >= TAKEN_SECONDS:
                 # Taken also when the on-phase ended first and the boiler burned on
                 self._record(key, cut_out=cut_out)
-                self._learn_rise(key)
+                self._learn_rise(key, cut_out=cut_out, setpoint=setpoint)
             if cut_out:
                 # The boiler relights by itself after its anti-cycling time: hold it for water
                 self._released = False
 
-    def _learn_rise(self, key: str) -> None:
-        if self._burn_water is None or self._burn_peak is None:
+    def _learn_rise(self, key: str, *, cut_out: bool, setpoint: float | None) -> None:
+        water = self._burn_water
+        if water is None or self._burn_peak is None:
             return
-        rise = max(0.0, self._burn_peak - self._burn_water)
+        rise = max(0.0, self._burn_peak - water)
         known = self._rises.get(key)
+        if cut_out:
+            # The water went past the limit: the rise was at least that, and a cut-out never
+            # makes the learned rise smaller
+            if setpoint is not None:
+                rise = max(rise, setpoint + IGNITION_HEADROOM_K + CUT_OUT_RISE_MARGIN_K - water)
+            self._rises[key] = rise if known is None else max(known, rise)
+            return
         self._rises[key] = rise if known is None else known * MEMORY + rise * (1 - MEMORY)
 
     def _record(self, key: str, *, cut_out: bool) -> None:
@@ -207,7 +232,9 @@ class FlowGuard:
 
         attempts, cut_outs = self._sets.get(_key(loops), [0.0, 0.0])
         rise = self._rises.get(_key(loops))
+        judged_by_rise = False
         if cut_outs >= CUT_OUT_EVIDENCE and rise is not None and setpoint is not None:
+            judged_by_rise = True
             hold = water is None or water + rise > setpoint + IGNITION_HEADROOM_K
             reason = "cooled"
         else:
@@ -223,11 +250,20 @@ class FlowGuard:
             self.release_reason = None
             self.waits += 1
         if self._waited + now - self._waiting_since >= self.maximum_wait_seconds:
+            key = _key(loops)
+            probed = self._probes.get(key)
+            if judged_by_rise and probed is not None and now - probed < PROBE_SECONDS:
+                # The water will not cool far enough: lighting would only cut out again
+                self.holding_on = True
+                return True
+            if judged_by_rise:
+                self._probes[key] = now
             self._release(now, "limit")
             return False
         return True
 
     def _release(self, now: float, reason: str) -> None:
+        self.holding_on = False
         self._released = True
         self.release_reason = reason
         self._stop_waiting(now)

@@ -529,6 +529,7 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
         # Room valves count as open only once they have had their time to open
         self._loops = LoopTracker(self._valve_opening_time)
         self._flow_waiting = False
+        self._flow_holding_on = False
         self._overshoot_seen = False
         self._init_extras(coordinator, config_options)
 
@@ -1700,6 +1701,16 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             else:
                 _LOGGER.info("The heating ignition goes ahead with %s open.", names)
             self._flow_waiting = waiting
+        if waiting and self.flow_guard.holding_on and not self._flow_holding_on:
+            rise = self.flow_guard.ignition_rise(loops)
+            _LOGGER.info(
+                "The heating ignition waited its longest, but the water stays at %s°C: with a "
+                "rise of %s K it would cut out again. It keeps waiting for another loop or "
+                "cooler water; the heat carries over.",
+                "?" if water is None else f"{water:.1f}",
+                "?" if rise is None else f"{rise:.0f}",
+            )
+        self._flow_holding_on = waiting and self.flow_guard.holding_on
         return waiting
 
     def _hold_relight_after_hot_water(self, *, on_phase: bool) -> bool:
@@ -2611,6 +2622,7 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
                 loops=self._open_room_loops(),
                 flow=coordinator.boiler_temperature,
                 return_temperature=coordinator.return_temperature,
+                setpoint=min(self.minimum_setpoint_value, coordinator.maximum_setpoint),
             )
 
         self.efficiency.update(
