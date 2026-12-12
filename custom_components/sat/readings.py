@@ -99,7 +99,11 @@ def rooms_mean_temperature(
 
 def wind_speed(hass: HomeAssistant, weather_entity_id: str | None) -> float | None:
     """Return the current wind speed of a weather entity, in km/h."""
-    if not weather_entity_id or (state := hass.states.get(weather_entity_id)) is None:
+    if (
+        weather_entity_id is None
+        or not weather_entity_id
+        or (state := hass.states.get(weather_entity_id)) is None
+    ):
         return None
     speed = float_value(state.attributes.get(weather.ATTR_WEATHER_WIND_SPEED))
     unit = state.attributes.get(weather.ATTR_WEATHER_WIND_SPEED_UNIT)
@@ -112,7 +116,11 @@ def weather_air(
     hass: HomeAssistant, weather_entity_id: str | None
 ) -> tuple[float | None, float | None]:
     """Return the temperature (°C) and relative humidity a weather entity reports."""
-    if not weather_entity_id or (state := hass.states.get(weather_entity_id)) is None:
+    if (
+        weather_entity_id is None
+        or not weather_entity_id
+        or (state := hass.states.get(weather_entity_id)) is None
+    ):
         return None, None
     temperature = float_value(state.attributes.get(weather.ATTR_WEATHER_TEMPERATURE))
     humidity = float_value(state.attributes.get(weather.ATTR_WEATHER_HUMIDITY))
@@ -143,7 +151,7 @@ def hourly_forecast(entries: Any) -> list[ForecastHour]:  # noqa: ANN401
 
 def water_meter_litres(hass: HomeAssistant, entity_id: str | None) -> float | None:
     """Return the total of a water meter in litres."""
-    if not entity_id or (state := hass.states.get(entity_id)) is None:
+    if entity_id is None or not entity_id or (state := hass.states.get(entity_id)) is None:
         return None
     if (value := float_value(state.state)) is None:
         return None
