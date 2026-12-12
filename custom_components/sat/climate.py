@@ -2205,13 +2205,14 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
         Loads outside the heated rooms are taken off; a reading above the threshold is such a
         load without a sensor of its own (a car charging on the drive) and is left out.
         """
-        if not self._electric_power_entity_id:
+        entity_id = self._electric_power_entity_id
+        if entity_id is None or not entity_id:
             return None
-        power = self._power_kw(self._electric_power_entity_id)
+        power = self._power_kw(entity_id)
         if power is None:
             return None
-        for entity_id in self._outside_power_entity_ids:
-            power -= max(self._power_kw(entity_id) or 0.0, 0.0)
+        for outside in self._outside_power_entity_ids:
+            power -= max(self._power_kw(outside) or 0.0, 0.0)
         if self._outside_power_threshold > 0 and power > self._outside_power_threshold:
             return None
         return max(power, 0.0)
