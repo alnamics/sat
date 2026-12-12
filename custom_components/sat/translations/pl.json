@@ -476,6 +476,10 @@
     "measure_loops": {
       "name": "Zmierz pętle",
       "description": "Mierzy przepływ wody w każdej pętli: wyłącza termostaty pokojowe i otwiera je po kolei, gdy palnik pracuje na minimalnej mocy. Około 15 minut na pomieszczenie; potem termostaty wracają do poprzednich ustawień, a wynik przychodzi jako powiadomienie."
+    },
+    "export_learning": {
+      "name": "Eksportuj naukę",
+      "description": "Zapisuje to, czego się nauczył (budżet ciepła, historia płomienia, liczniki, diagnostyka kotła, ryzyko pleśni), i ustawienia do pliku w folderze konfiguracji, jako zapas dla Smart Heat Budget Controller. Adres bramki jest pomijany."
     }
   },
   "entity": {

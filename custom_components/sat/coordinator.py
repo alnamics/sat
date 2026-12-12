@@ -538,6 +538,9 @@ class SatDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_initialize_flame(self, entry_id: str) -> None:
         await self._flame.async_initialize(self.hass, entry_id)
 
+    async def async_save_flame(self) -> None:
+        await self._flame.async_save()
+
     @callback
     def update_flame(self, pwm_state: PWMState | None = None) -> None:
         # An outage or a reconnect makes the flame read off until the gateway reports it again.

@@ -19,3 +19,9 @@ measure_loops:
     entity:
       domain: climate
       integration: "sat"
+
+export_learning:
+  target:
+    entity:
+      domain: climate
+      integration: "sat"

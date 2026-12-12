@@ -152,6 +152,7 @@ from .heat_budget import (
 )
 from .helpers import convert_time_str_to_seconds, float_value, is_state_stale, state_age_seconds
 from .hot_water_schedule import HotWaterPlan, HotWaterSchedule
+from .learning_export import async_export_learning
 from .loop_measurement import (
     LoopMeasurement,
     async_load_interrupted,
@@ -985,6 +986,19 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             await self._async_run_guarded("diagnostics save", self.boiler_diagnostics.async_save)
         if self.heat_budget is not None:
             await self._async_run_guarded("heat budget save", self.heat_budget.async_save)
+
+    async def async_export_learning(self) -> None:
+        """Write what was learned to a file in the configuration folder, as a spare."""
+        await self.async_save_learning()
+        await self._async_run_guarded("flame save", self._coordinator.async_save_flame)
+        path = await async_export_learning(self.hass, self._config_entry)
+        _LOGGER.info("Exported what was learned to %s", path)
+        persistent_notification.async_create(
+            self.hass,
+            f"Saved to `{path.name}` in the configuration folder.",
+            title=f"{self._config_entry.title}: learning exported",
+            notification_id=f"sat_export_{self._config_entry.entry_id}",
+        )
 
     async def async_stop_control(self) -> None:
         """Wait for a running control loop and stop sending boiler commands."""

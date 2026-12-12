@@ -261,6 +261,7 @@ OVERSHOOT_PROTECTION_SETPOINT = {
 SERVICE_RESET_INTEGRAL = "reset_integral"
 SERVICE_MEASURE_LOOPS = "measure_loops"
 SERVICE_PULSE_WIDTH_MODULATION = "pulse_width_modulation"
+SERVICE_EXPORT_LEARNING = "export_learning"
 
 
 # Enumerations

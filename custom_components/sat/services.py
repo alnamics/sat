@@ -6,6 +6,7 @@ from homeassistant.helpers import service
 
 from .const import (
     DOMAIN,
+    SERVICE_EXPORT_LEARNING,
     SERVICE_MEASURE_LOOPS,
     SERVICE_PULSE_WIDTH_MODULATION,
     SERVICE_RESET_INTEGRAL,
@@ -39,4 +40,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entity_domain=CLIMATE_DOMAIN,
         schema=None,
         func="async_measure_loops",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_EXPORT_LEARNING,
+        entity_domain=CLIMATE_DOMAIN,
+        schema=None,
+        func="async_export_learning",
     )

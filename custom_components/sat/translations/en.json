@@ -476,6 +476,10 @@
     "measure_loops": {
       "name": "Measure loops",
       "description": "Measures the water flow of each heating loop by turning the room thermostats off and opening them one at a time while the burner runs at minimum power. Takes about 15 minutes per room; the thermostats are put back afterwards and the result comes as a notification."
+    },
+    "export_learning": {
+      "name": "Export learning",
+      "description": "Writes what was learned (heat budget, flame history, totals, boiler diagnostics, mould risk) and the settings to a file in the configuration folder, as a spare for the Smart Heat Budget Controller. The gateway address is left out."
     }
   },
   "entity": {

@@ -176,6 +176,11 @@ class Flame:
         # Health
         self._health_status: FlameStatus = FlameStatus.INSUFFICIENT_DATA
 
+    async def async_save(self) -> None:
+        """Write the burn history now instead of after the delay."""
+        if self._store is not None:
+            await self._store.async_save(self._data_to_save())
+
     async def async_initialize(self, hass: HomeAssistant, entry_id: str) -> None:
         # The climate is re-added without a reload when its entity id changes,
         # and the windows already hold everything stored
