@@ -59,7 +59,6 @@ Temperatury docelowe od 5 do 35 °C:
 Sekcja jest domyślnie zwinięta.
 
 - **Zawsze używaj PWM** (Always use PWM): cykle przy małym obciążeniu także wtedy, gdy kocioł mógłby zmodulować wystarczająco nisko. Tylko OpenTherm.
-- ⓜ **Ucz się wartości ochrony przed przegrzaniem** (Learn the overshoot protection value, domyślnie wyłączone): [szczegóły](mpx.md#ustawienia-kotła). Bieżącą wartość pokazuje atrybut `minimum_setpoint`. Tylko OpenTherm.
 - ⓜ **Przerwane palenia, po których kończy się faza PWM** (Cut-short burns before a PWM on-phase ends): ile paleń kocioł może sam przerwać w jednej fazie (domyślnie 2; dla przewymiarowanego kotła na podłogówce 1).
 - **Maksymalna modulacja** (Maximum modulation): ogranicza moc kotła, w procentach (domyślnie 100).
 - **Próg otwarcia zaworu termostatu pokojowego** (Room thermostat valve offset): dla termostatów, które nie podają, czy grzeją. Pokój chce ciepła, gdy jest co najmniej o tyle poniżej swojej temperatury docelowej (domyślnie 0).

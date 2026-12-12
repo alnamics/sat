@@ -59,7 +59,6 @@ Target temperatures from 5 to 35 °C:
 This section is collapsed by default.
 
 - **Always use PWM**: low-load cycles even when the boiler could modulate down far enough. OpenTherm only.
-- ⓜ **Learn the overshoot protection value** (default off): [details](mpx.md#boiler-settings). The current value is the `minimum_setpoint` attribute. OpenTherm only.
 - ⓜ **Cut-short burns before a PWM on-phase ends**: how many burns the boiler may cut short in one on-phase (default 2; 1 suits an oversized boiler on underfloor heating).
 - **Maximum modulation**: caps the boiler's power, in percent (default 100).
 - **Room thermostat valve offset**: for room thermostats that don't report whether they heat. A room counts as wanting heat while it is at least this much below its target (default 0).

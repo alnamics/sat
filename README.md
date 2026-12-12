@@ -44,7 +44,7 @@ All of it is described in [MPX additions][mpx].
 - 🏃 **Presence**: Away preset when nobody is home, back early within a return distance.
 - 🪟 **Open window detection** from fast temperature drops, without contact sensors.
 - 🔥 **Ignition protection**: holds the heating ignition after a cylinder reheat until the boiler has cooled, and lets a block wait for another room loop when too little water flows to light.
-- ⚙️ Boiler-specific settings: anti-cycling time, valve opening time, cut-short burns per PWM phase, keep heating enabled between PWM phases, learned overshoot protection value.
+- ⚙️ Boiler-specific settings: anti-cycling time, valve opening time, cut-short burns per PWM phase, keep heating enabled between PWM phases.
 
 **Monitoring** (on, only informs)
 - 📈 Running totals for the Energy dashboard: burner starts and hours, heat for heating and hot water, gas, heating degree days, gas cost.

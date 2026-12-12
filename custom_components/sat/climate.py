@@ -33,15 +33,10 @@ from homeassistant.components.climate import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    UnitOfPower,
-    UnitOfSpeed,
-    UnitOfTemperature,
-    UnitOfVolume,
 )
 from homeassistant.core import (
     CoreState,
@@ -52,7 +47,6 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.event import (
     async_call_later,
@@ -62,13 +56,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import (
-    PowerConverter,
-    SpeedConverter,
-    TemperatureConverter,
-    VolumeConverter,
-)
 
+from . import readings
 from .area import SENSOR_TEMPERATURE_ID, Areas, is_heating_blocked
 from .boiler_diagnostics import BoilerDiagnostics
 from .boiler_stats import BoilerStats
@@ -2118,35 +2107,11 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
 
         result = (response or {}).get(entity_id)
         entries = result.get("forecast") if isinstance(result, dict) else None
-        forecast: list[tuple[datetime, float | None, float | None]] = []
-        for entry in entries[:24] if isinstance(entries, list) else []:
-            if not isinstance(entry, dict):
-                continue
-            if (when := dt_util.parse_datetime(str(entry.get("datetime")))) is None:
-                continue
-            temperature, cloud = entry.get("temperature"), entry.get("cloud_coverage")
-            forecast.append(
-                (
-                    dt_util.as_utc(when),
-                    float_value(temperature) if isinstance(temperature, int | float) else None,
-                    float_value(cloud) if isinstance(cloud, int | float) else None,
-                )
-            )
-        self._weather_forecast = forecast
+        self._weather_forecast = readings.hourly_forecast(entries)
 
     def _water_meter_litres(self) -> float | None:
         """Return the total of the water meter in litres, if one is set."""
-        if (
-            not self._water_meter_entity_id
-            or (state := self.hass.states.get(self._water_meter_entity_id)) is None
-        ):
-            return None
-        if (value := float_value(state.state)) is None:
-            return None
-        unit = str(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or "")
-        if unit not in {member.value for member in UnitOfVolume}:
-            return None
-        return VolumeConverter.convert(value, unit, UnitOfVolume.LITERS)
+        return readings.water_meter_litres(self.hass, self._water_meter_entity_id)
 
     def _weather_air(self) -> tuple[float | None, float | None]:
         """Return the temperature (°C) and relative humidity outside.
@@ -2158,78 +2123,27 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             state = self.hass.states.get(self._outside_humidity_entity_id)
             humidity = float_value(state.state) if state is not None else None
             return self.current_outside_temperature, humidity
-
-        if (
-            not self._weather_forecast_entity_id
-            or (state := self.hass.states.get(self._weather_forecast_entity_id)) is None
-        ):
-            return None, None
-        temperature = float_value(state.attributes.get(weather.ATTR_WEATHER_TEMPERATURE))
-        humidity = float_value(state.attributes.get(weather.ATTR_WEATHER_HUMIDITY))
-        unit = state.attributes.get(weather.ATTR_WEATHER_TEMPERATURE_UNIT)
-        if temperature is not None and unit in {member.value for member in UnitOfTemperature}:
-            temperature = TemperatureConverter.convert(temperature, unit, UnitOfTemperature.CELSIUS)
-        return temperature, humidity
+        return readings.weather_air(self.hass, self._weather_forecast_entity_id)
 
     def _wind_speed(self) -> float | None:
         """Return the current wind speed of the weather forecast entity, in km/h."""
-        if (
-            not self._weather_forecast_entity_id
-            or (state := self.hass.states.get(self._weather_forecast_entity_id)) is None
-        ):
-            return None
-        speed = float_value(state.attributes.get(weather.ATTR_WEATHER_WIND_SPEED))
-        unit = state.attributes.get(weather.ATTR_WEATHER_WIND_SPEED_UNIT)
-        if speed is None or speed < 0 or unit not in {member.value for member in UnitOfSpeed}:
-            return None
-        return SpeedConverter.convert(speed, unit, UnitOfSpeed.KILOMETERS_PER_HOUR)
-
-    def _power_kw(self, entity_id: str) -> float | None:
-        """Return a power sensor's reading in kW, or None while it is unknown."""
-        state = self.hass.states.get(entity_id)
-        if (
-            state is None
-            or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
-            or is_state_stale(state, self._sensor_max_value_age)
-        ):
-            return None
-        value = float_value(state.state)
-        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or UnitOfPower.WATT
-        if value is None or unit not in {member.value for member in UnitOfPower}:
-            return None
-        return PowerConverter.convert(value, unit, UnitOfPower.KILO_WATT)
+        return readings.wind_speed(self.hass, self._weather_forecast_entity_id)
 
     def _house_electricity(self) -> float | None:
-        """Return the electricity used inside the house in kW, or None when it is not known.
-
-        Loads outside the heated rooms are taken off; a reading above the threshold is such a
-        load without a sensor of its own (a car charging on the drive) and is left out.
-        """
-        entity_id = self._electric_power_entity_id
-        if entity_id is None or not entity_id:
-            return None
-        power = self._power_kw(entity_id)
-        if power is None:
-            return None
-        for outside in self._outside_power_entity_ids:
-            power -= max(self._power_kw(outside) or 0.0, 0.0)
-        if self._outside_power_threshold > 0 and power > self._outside_power_threshold:
-            return None
-        return max(power, 0.0)
+        """Return the electricity used inside the house in kW, or None when it is not known."""
+        return readings.house_electricity(
+            self.hass,
+            self._electric_power_entity_id,
+            self._outside_power_entity_ids,
+            self._outside_power_threshold,
+            self._sensor_max_value_age,
+        )
 
     def _rooms_mean_temperature(self) -> float | None:
         """Return the mean temperature of the room sensor and the rooms, if there are rooms."""
-        own = self.native_current_temperature
-        values: list[float] = [] if own is None else [own]
-        for entity_id in dict.fromkeys([*self.areas.items(), *self._radiators]):
-            state = self.hass.states.get(entity_id)
-            if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-                continue
-            if (value := float_value(state.attributes.get("current_temperature"))) is not None:
-                values.append(value)
-        if len(values) < 2:  # noqa: PLR2004
-            return None
-        return sum(values) / len(values)
+        return readings.rooms_mean_temperature(
+            self.hass, self.native_current_temperature, [*self.areas.items(), *self._radiators]
+        )
 
     def _heat_budget_inputs(self) -> HeatBudgetInputs:
         """Collect what the heat budget needs for this control step."""
@@ -2581,26 +2495,8 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             )
 
     def _device_humidity(self, entity_id: str) -> float | None:
-        """Return the humidity a room thermostat reports as a sensor of its own device.
-
-        Z-Wave thermostats such as the Heatit Z-Temp2 give their humidity as a separate sensor
-        entity instead of the climate's current_humidity.
-        """
-        registry = er.async_get(self.hass)
-        if (entry := registry.async_get(entity_id)) is None or entry.device_id is None:
-            return None
-
-        for sibling in er.async_entries_for_device(registry, entry.device_id):
-            if (
-                sibling.domain == sensor.DOMAIN
-                and (sibling.device_class or sibling.original_device_class)
-                == sensor.SensorDeviceClass.HUMIDITY
-                and (state := self.hass.states.get(sibling.entity_id)) is not None
-                and (value := float_value(state.state)) is not None
-            ):
-                return value
-
-        return None
+        """Return the humidity a room thermostat reports as a sensor of its own device."""
+        return readings.device_humidity(self.hass, entity_id)
 
     def _complete_daily_summary(self) -> None:
         """Add the boiler's day to a summary that was just closed: flame losses, reheats, issues."""

@@ -69,7 +69,6 @@ CONF_CALIBRATION_FLAME_TIMEOUT = "calibration_flame_timeout"
 CONF_CALIBRATION_PLATEAU_TIMEOUT = "calibration_plateau_timeout"
 CONF_PWM_SHORT_BURNS_THRESHOLD = "pwm_short_burns_threshold"
 CONF_BOILER_ANTI_CYCLING_TIME = "boiler_anti_cycling_time"
-CONF_LEARN_OVERSHOOT_PROTECTION = "learn_overshoot_protection"
 CONF_VALVE_OPENING_TIME = "valve_opening_time"
 CONF_KEEP_HEATING_IN_PWM_OFF = "keep_heating_in_pwm_off"
 CONF_HEAT_BUDGET_MODE = "heat_budget_mode"
@@ -184,8 +183,6 @@ OPTIONS_DEFAULTS: dict[str, Any] = {
     CONF_PWM_SHORT_BURNS_THRESHOLD: 2,
     # The boiler's own wait before relighting; 0 keeps the default stuck-off timeout
     CONF_BOILER_ANTI_CYCLING_TIME: "00:00:00",
-    # Adjust the overshoot protection value from how PWM burns end
-    CONF_LEARN_OVERSHOOT_PROTECTION: False,
     # How long the valve actuators of the climates take to open; 0 lights the boiler at once
     CONF_VALVE_OPENING_TIME: "00:00:00",
     # Leave central heating enabled at the minimum setpoint between PWM on-phases

@@ -257,7 +257,6 @@
             "description": "Zostaw domyślne, jeśli nie wiesz, po co je zmieniać.",
             "data": {
               "force_pulse_width_modulation": "Zawsze używaj PWM",
-              "learn_overshoot_protection": "Ucz się wartości ochrony przed przegrzaniem",
               "pwm_short_burns_threshold": "Przerwane palenia, po których kończy się faza PWM",
               "maximum_relative_modulation": "Maksymalna modulacja",
               "climate_valve_offset": "Próg otwarcia zaworu termostatu pokojowego",
@@ -270,7 +269,6 @@
             },
             "data_description": {
               "force_pulse_width_modulation": "Także wtedy, gdy kocioł mógłby zmodulować wystarczająco nisko.",
-              "learn_overshoot_protection": "Zaczyna od wartości z kalibracji i ją koryguje: w górę, gdy kocioł przerywa palenia PWM przez przegrzanie albo nie może się zapalić, w dół, gdy długie palenia ustalają się poniżej niej. Ponowna kalibracja lub zmiana wartości zaczyna od nowa.",
               "pwm_short_burns_threshold": "1 pozwala na jedno palenie w fazie (domyślnie 2).",
               "maximum_relative_modulation": "Ogranicza moc kotła, w procentach.",
               "climate_valve_offset": "Dla termostatów pokojowych, które nie podają, czy grzeją: pokój chce ciepła, gdy jest co najmniej o tyle poniżej swojej temperatury docelowej.",

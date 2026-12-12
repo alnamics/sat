@@ -257,7 +257,6 @@
             "description": "Leave these at their defaults unless you know why.",
             "data": {
               "force_pulse_width_modulation": "Always use PWM",
-              "learn_overshoot_protection": "Learn the overshoot protection value",
               "pwm_short_burns_threshold": "Cut-short burns before a PWM on-phase ends",
               "maximum_relative_modulation": "Maximum modulation",
               "climate_valve_offset": "Room thermostat valve offset",
@@ -270,7 +269,6 @@
             },
             "data_description": {
               "force_pulse_width_modulation": "Also when the boiler could modulate down far enough.",
-              "learn_overshoot_protection": "Starts from the calibrated value and adjusts it: up when the boiler stops PWM burns by overheating or cannot light, down when long burns level off below it. Calibrating again or changing the value starts over.",
               "pwm_short_burns_threshold": "1 allows a single burn per on-phase (default 2).",
               "maximum_relative_modulation": "Caps the boiler's power, in percent.",
               "climate_valve_offset": "For room thermostats that don't report whether they heat: a room counts as wanting heat while it is at least this much below its target.",

@@ -78,7 +78,6 @@ from .const import (
     CONF_INTEGRAL,
     CONF_KEEP_HEATING_IN_PWM_OFF,
     CONF_LAST_SERVICE_DATE,
-    CONF_LEARN_OVERSHOOT_PROTECTION,
     CONF_LEGIONELLA_DAY,
     CONF_LEGIONELLA_TIME,
     CONF_MANUFACTURER,
@@ -1160,12 +1159,6 @@ class SatOptionsFlowHandler(OptionsFlowWithReload):
                 vol.Required(
                     CONF_FORCE_PULSE_WIDTH_MODULATION,
                     default=options[CONF_FORCE_PULSE_WIDTH_MODULATION],
-                )
-            ] = bool
-            advanced[
-                vol.Required(
-                    CONF_LEARN_OVERSHOOT_PROTECTION,
-                    default=options[CONF_LEARN_OVERSHOOT_PROTECTION],
                 )
             ] = bool
         advanced[

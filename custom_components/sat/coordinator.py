@@ -16,17 +16,14 @@ from .const import (
     BOILER_DEADBAND,
     CONF_BOILER_ANTI_CYCLING_TIME,
     CONF_HEATING_SYSTEM,
-    CONF_LEARN_OVERSHOOT_PROTECTION,
     CONF_MANUFACTURER,
     CONF_MINIMUM_SETPOINT,
-    CONF_MODE,
     CONF_SIMULATION,
     CONTROL_LOOP_STALL_TIME,
     DOMAIN,
     HEATING_SYSTEM_UNKNOWN,
     MAX_BOILER_TEMPERATURE_AGE,
     MINIMUM_SETPOINT,
-    MODE_SWITCH,
     OPTIONS_DEFAULTS,
     BoilerStatus,
 )
@@ -37,7 +34,6 @@ from .manufacturers.geminox import Geminox
 from .manufacturers.ideal import Ideal
 from .manufacturers.intergas import Intergas
 from .manufacturers.nefit import Nefit
-from .overshoot_learner import OvershootLearner
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -124,20 +120,6 @@ class SatDataUpdateCoordinator(DataUpdateCoordinator):
 
         if (manufacturer := config_data.get(CONF_MANUFACTURER)) is not None:
             self._manufacturer = ManufacturerFactory.resolve_by_name(manufacturer)
-
-        # Starts from the calibrated value and follows how PWM burns end
-        self._overshoot_learner: OvershootLearner | None = None
-        configured_minimum_setpoint = self._options.get(
-            CONF_MINIMUM_SETPOINT, config_data.get(CONF_MINIMUM_SETPOINT)
-        )
-        if (
-            self._options.get(CONF_LEARN_OVERSHOOT_PROTECTION)
-            and configured_minimum_setpoint is not None
-            and config_data.get(CONF_MODE) != MODE_SWITCH
-        ):
-            self._overshoot_learner = OvershootLearner(
-                float(configured_minimum_setpoint), self.maximum_setpoint
-            )
 
         self.async_add_listener(self.update_flame)
 
@@ -479,9 +461,6 @@ class SatDataUpdateCoordinator(DataUpdateCoordinator):
     @property
     def minimum_setpoint(self) -> float:
         """Return the minimum setpoint temperature before the device starts to overshoot."""
-        if self._overshoot_learner is not None:
-            return self._overshoot_learner.value
-
         return float(
             self._options.get(CONF_MINIMUM_SETPOINT, self._config_data.get(CONF_MINIMUM_SETPOINT))
         )
@@ -559,9 +538,6 @@ class SatDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_initialize_flame(self, entry_id: str) -> None:
         await self._flame.async_initialize(self.hass, entry_id)
 
-        if self._overshoot_learner is not None:
-            await self._overshoot_learner.async_initialize(self.hass, entry_id)
-
     @callback
     def update_flame(self, pwm_state: PWMState | None = None) -> None:
         # An outage or a reconnect makes the flame read off until the gateway reports it again.
@@ -571,9 +547,6 @@ class SatDataUpdateCoordinator(DataUpdateCoordinator):
             self._flame.set_setpoint_floor(self.minimum_heating_setpoint)
             self._flame.set_setpoint_ceiling(self.maximum_setpoint)
             self._flame.update(boiler_state=self.boiler, pwm_state=pwm_state)
-
-            if self._overshoot_learner is not None:
-                self._overshoot_learner.update(self.boiler, pwm_state, self.maximum_setpoint)
 
     async def async_control_heating_loop(
         self, pwm_state: PWMState | None = None, _time: datetime | None = None
