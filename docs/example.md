@@ -50,7 +50,7 @@ Boiler parameters (numbered as on the iSense; one higher on the boiler panel). S
 
 At 5 °C outside the flat needs about **37 kWh a day** for heating, 1.5 kW on average, at −2 °C about **52 kWh**, 2.2 kW. The boiler cannot go below 5.3 kW, so it always has to burn in bursts. The 33 kW were chosen for hot water.
 
-SAT learns the **effective** heat loss, the heat the house really needs from the boiler per kelvin: here **about 90 W/K**, with a heat capacity of about 4.5 kWh/K (a time constant of about 50 hours). Heat from the neighbours, people and appliances is already taken off. In the first week SAT learned only 45–55 W/K, because its capacity took up the rest; the flat then ran 0.5–1 °C below its target until that was fixed ([field test](mpx.md#field-test)).
+SAT learns the heat loss of the house per kelvin: here **about 80–86 W/K**, with a heat capacity of about 7–9 kWh/K (a time constant of four to five days). The free heat of people and appliances, about 0.5 kW from the flat's electricity meter, is counted on its own since 5.2.0.63; before that it was taken off H, which fell to 61 W/K in a mild fortnight ([field test](mpx.md#field-test)). Heat from the neighbours is still taken off. In the first week SAT learned only 45–55 W/K, because its capacity took up the rest; the flat then ran 0.5–1 °C below its target until that was fixed ([field test](mpx.md#field-test)).
 
 SAT's aim: **few starts, long burns at minimum power, the coolest water possible.**
 
@@ -135,7 +135,8 @@ Values from 27 November (−2 °C outside, wind 18 km/h):
 | `heat_capacity_kwh_per_k` | 4.7 | heat stored per kelvin |
 | `heat_need_kw` | 2.4 | the need right now |
 | `heat_block_minutes` | 24 | length of the next block |
-| `wind_heat_loss_percent_per_10kmh` | 0.3–2.3 | the wind barely matters here |
+| `wind_heat_loss_percent_per_10kmh` | 0.3–2.3 | the wind barely matters here (about 0.4 % against three weeks of hourly weather) |
+| `free_heat_kw` | 0.47 | free heat of people and appliances, from the electricity (since 5.2.0.63) |
 | `flame_losses_24h` | 0 | flame losses in the last day |
 | `flue_return_gap` | 2.8 K | clean heat exchanger, full condensing |
 | *Estimated boiler efficiency* | about 96 % | return at 28–32 °C |
@@ -159,7 +160,10 @@ The Lumea does not report start and hour counters (IDs 116–123 unknown), the h
 | Heat budget → Heat budget | On | blocks of 17–27 minutes about every hour |
 | Heat budget → Minimum burn | 15 min | fewer, longer blocks |
 | Heat budget → Heat loss of the house | 0 (learned) | a fixed value only as a fallback, then about 90 W/K |
-| Heat budget → Heat capacity of the house | 0 (learned) | about 4.5 kWh/K |
+| Heat budget → Heat capacity of the house | 0 (learned) | about 7–9 kWh/K |
+| Heat budget → Heated floor area | 87 m² | free heat until the electricity is known |
+| Heat budget → Electricity of the house | Shelly Pro 3EM, total active power | free heat |
+| Heat budget → Power used outside above | 7 kW | the car charger on the drive (about 9.5 kW) has no sensor of its own |
 | Heat budget → Weather forecast | Met.no | trend, sun and wind |
 | Heat budget → Warm weather shutdown | on | heating stops on a warm daily mean |
 | Boiler and service → Wait for an open loop | 45 min | default |

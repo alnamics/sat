@@ -203,7 +203,7 @@ def sunny_days(budget: HeatBudget, days: int, sun: float, free_heat: float = 0.0
 
 def test_the_heat_loss_comes_from_dark_hours_and_the_sun_from_the_rest() -> None:
     budget = HeatBudget()
-    sunny_days(budget, 6, 0.3)
+    sunny_days(budget, 10, 0.3)
 
     assert abs(budget.heat_loss - 0.05) < 0.003
     assert abs(budget.solar_gain - 1.0) < 0.15
@@ -454,12 +454,12 @@ def windy_days(budget: HeatBudget, sensitivity: float) -> None:
 
 def test_the_wind_effect_is_learned_and_used_once_clear() -> None:
     budget = HeatBudget()
-    windy_days(budget, 0.01)
+    windy_days(budget, 0.0025)
 
     assert abs(budget.heat_loss - 0.05) < 0.005
-    assert abs(budget.wind_sensitivity - 0.01) < 0.003
+    assert abs(budget.wind_sensitivity - 0.0025) < 0.0008
     assert budget.wind_correction_active
-    assert budget.attributes["wind_heat_loss_percent_per_10kmh"] > 7
+    assert budget.attributes["wind_heat_loss_percent_per_10kmh"] > 1.5
 
     # More heat in a gale than in a calm
     assert budget._wind_factor(0.0) < 1 < budget._wind_factor(50.0)
@@ -654,12 +654,13 @@ async def test_a_model_saved_before_the_airing_fix_learns_capacity_and_wind_anew
     assert len(budget._hours) == 0
 
 
-async def test_a_model_with_a_runaway_capacity_starts_it_over_and_keeps_the_hours() -> None:
+async def test_a_model_saved_before_the_free_heat_learns_anew_but_keeps_h() -> None:
     now = datetime.now(UTC).timestamp()
     saved = {
-        "model": 2,
-        "heat_balance": {"theta": [0.055, 20.0], "p": [[1e-6, 1e-4], [1e-4, 1.0]], "updates": 207},
-        "wind": {"theta": [0.004], "p": [[1e-5]], "updates": 60, "mean": 12.0, "square": 160.0},
+        "model": 5,
+        "heat_balance": {"theta": [0.061, 20.0], "p": [[1e-6, 1e-4], [1e-4, 1.0]], "updates": 207},
+        "wind": {"theta": [0.0079], "p": [[1e-5]], "updates": 60, "mean": 12.0, "square": 160.0},
+        "integral": -2.5,
         "hours": [[1.0, 20.0, 0.0, 3600.0, 22.0, 22.0, now]],
     }
 
@@ -671,11 +672,40 @@ async def test_a_model_with_a_runaway_capacity_starts_it_over_and_keeps_the_hour
     with patch("custom_components.sat.heat_budget.heat_budget_store", return_value=FakeStore()):
         await budget.async_initialize(MagicMock(), "entry")
 
-    assert budget.heat_loss == pytest.approx(0.055)
-    assert budget.heat_capacity == pytest.approx(0.055 * 80)
+    # H stays but may move quickly again; the capacity, the wind and the integral start over,
+    # and the hours without free heat are dropped
+    assert budget.heat_loss == pytest.approx(0.061)
+    assert budget.heat_capacity == pytest.approx(0.061 * 80)
     assert budget._learner.p[0][0] >= 1e-3
-    assert budget.wind_sensitivity == pytest.approx(0.004)
+    assert budget.wind_sensitivity == 0.0
+    assert budget._integral == 0.0
+    assert len(budget._hours) == 0
+
+
+async def test_a_current_model_keeps_its_hours_wind_and_free_heat() -> None:
+    now = datetime.now(UTC).timestamp()
+    saved = {
+        "model": 6,
+        "heat_balance": {"theta": [0.08, 11.0], "p": [[1e-6, 0.0], [0.0, 0.05]], "updates": 207},
+        "wind": {"theta": [0.002], "p": [[1e-5]], "updates": 60, "mean": 12.0, "square": 160.0},
+        "free_heat": {"electric_mean": 0.47, "electric_hours": 300.0},
+        "hours": [[1.0, 20.0, 0.0, 3600.0, 22.0, 22.0, now, 0.0, 0.0, 0.0, 0.0, 0.5]],
+    }
+
+    class FakeStore:
+        async def async_load(self) -> dict[str, Any]:
+            return saved
+
+    budget = HeatBudget()
+    with patch("custom_components.sat.heat_budget.heat_budget_store", return_value=FakeStore()):
+        await budget.async_initialize(MagicMock(), "entry")
+
+    assert budget.heat_capacity == pytest.approx(11.0)
+    assert budget.wind_sensitivity == pytest.approx(0.002)
+    assert budget.free_heat == pytest.approx(0.47)
+    assert budget.free_heat_source == "electricity"
     assert len(budget._hours) == 1
+    assert budget._hours[0].free_kwh == pytest.approx(0.5)
 
 
 async def test_a_capacity_set_by_hand_overrides_the_saved_one() -> None:
@@ -1056,17 +1086,21 @@ def test_one_unusual_hour_moves_the_capacity_about_once() -> None:
     assert budget.heat_capacity < 4.5
 
 
-def test_the_capacity_stays_within_five_days_of_time_constant() -> None:
+def test_the_capacity_stays_within_a_week_and_more_of_time_constant() -> None:
     budget = HeatBudget()
-    budget._learner.theta = [0.05, 9.0]
+    budget._learner.theta = [0.05, 12.0]
     budget._clamp_parameters()
-    assert budget.heat_capacity == pytest.approx(0.05 * 120)
+    assert budget.heat_capacity == pytest.approx(0.05 * 200)
+    # A screed flat of 80 W/K storing 11 kWh/K is no longer cut down
+    budget._learner.theta = [0.08, 11.0]
+    budget._clamp_parameters()
+    assert budget.heat_capacity == pytest.approx(11.0)
     budget._learner.theta = [0.05, 1.0]
     budget._clamp_parameters()
     assert budget.heat_capacity == pytest.approx(0.05 * 30)
 
 
-async def test_a_model_4_starts_the_capacity_over_and_keeps_the_integral() -> None:
+async def test_a_model_4_starts_the_capacity_and_the_integral_over() -> None:
     saved = {
         "model": 4,
         "heat_balance": {"theta": [0.081, 10.2], "p": [[1e-5, 0.0], [0.0, 0.05]], "updates": 271},
@@ -1083,7 +1117,8 @@ async def test_a_model_4_starts_the_capacity_over_and_keeps_the_integral() -> No
 
     assert budget.heat_capacity == pytest.approx(0.081 * 80)
     assert budget._learner.p[0][0] >= 1e-3
-    assert budget._integral == pytest.approx(-0.43)
+    # The integral made up for a balance without free heat
+    assert budget._integral == 0.0
 
 
 def broken_block(budget: HeatBudget, indoor: float) -> None:
@@ -1118,3 +1153,105 @@ def test_lost_flames_owe_nothing_while_the_room_is_warm() -> None:
     budget.update(inputs(1600, indoor=22.3, flame_loss_ends=(1100.0, 1200.0, 1300.0, 1400.0)))
     assert budget.status == PWMStatus.OFF
     assert budget._credit <= 0.0
+
+
+def test_the_free_heat_of_the_floor_area_lowers_the_need() -> None:
+    budget = HeatBudget(heat_loss_kw_per_k=0.08, free_heat_kw=0.5)
+    budget.update(inputs(0.0, indoor=21.0, target=21.0, outdoor=1.0))
+    budget.update(inputs(60.0, indoor=21.0, target=21.0, outdoor=1.0))
+
+    assert budget.attributes["heat_need_kw"] == pytest.approx(0.08 * 20 - 0.5, abs=0.01)
+    assert budget.attributes["free_heat_source"] == "floor_area"
+
+
+def test_the_electricity_takes_over_from_the_floor_area_after_a_day() -> None:
+    budget = HeatBudget(heat_loss_kw_per_k=0.08, free_heat_kw=0.3)
+    now = 0.0
+    for _ in range(23 * 12):
+        budget.update(inputs(now, electric_power_kw=0.47))
+        now += 300
+    assert budget.free_heat == pytest.approx(0.3)
+
+    for _ in range(2 * 12):
+        budget.update(inputs(now, electric_power_kw=0.47))
+        now += 300
+    assert budget.free_heat == pytest.approx(0.47)
+    assert budget.free_heat_source == "electricity"
+
+
+def test_a_kettle_hardly_moves_the_weekly_mean() -> None:
+    budget = HeatBudget()
+    now = 0.0
+    for _ in range(3 * 24 * 12):
+        budget.update(inputs(now, electric_power_kw=0.4))
+        now += 300
+    for _ in range(2):
+        budget.update(inputs(now, electric_power_kw=2.4))
+        now += 300
+    assert budget.free_heat == pytest.approx(0.4, abs=0.01)
+
+
+def free_heat_days(budget: HeatBudget, days: int, free_heat: float) -> None:
+    """Dark days of a flat losing 80 W/K that appliances and people heat by this much."""
+    for day in range(days):
+        for hour in range(24):
+            budget._hours.append(
+                _Hour(
+                    heat_kwh=0.08 * 20.0 - free_heat,
+                    kelvin_hours=20.0,
+                    seconds=3600.0,
+                    indoor_start=21.0,
+                    indoor_end=21.0,
+                    wall_end=float(day * 24 + hour),
+                    free_kwh=budget.free_heat,
+                )
+            )
+            budget._fit()
+
+
+def test_the_free_heat_keeps_the_heat_loss_from_being_learned_too_low() -> None:
+    told = HeatBudget(free_heat_kw=0.5)
+    free_heat_days(told, 8, 0.5)
+    assert told.heat_loss == pytest.approx(0.08, abs=0.003)
+
+    # Without it the free heat is taken off H
+    blind = HeatBudget()
+    free_heat_days(blind, 8, 0.5)
+    assert blind.heat_loss == pytest.approx(0.08 - 0.5 / 20, abs=0.003)
+
+
+def test_each_hour_records_its_free_heat() -> None:
+    budget = HeatBudget(free_heat_kw=0.6)
+    for minute in range(2 * 60 + 2):
+        budget.update(inputs(minute * 60.0))
+    assert budget._hours
+    assert budget._hours[0].free_kwh == pytest.approx(0.6, abs=0.02)
+
+
+def test_the_rooms_mean_sets_the_loss_and_the_room_sensor_the_error() -> None:
+    budget = HeatBudget(heat_loss_kw_per_k=0.08)
+    budget.update(inputs(0.0, indoor=21.0, indoor_mean=22.4, target=21.0, outdoor=1.0))
+    budget.update(inputs(60.0, indoor=21.0, indoor_mean=22.4, target=21.0, outdoor=1.0))
+
+    # The rooms are 1.4 K above the room sensor, which is at its target
+    assert budget.attributes["heat_need_kw"] == pytest.approx(0.08 * 21.4, abs=0.01)
+    assert budget.attributes["indoor_mean_offset"] == pytest.approx(1.4)
+
+    for minute in range(2, 62):
+        budget.update(inputs(minute * 60.0, indoor=21.0, indoor_mean=22.4, outdoor=1.0))
+    hour = budget._hour if not budget._hours else budget._hours[0]
+    assert hour.kelvin_hours / (hour.seconds / 3600) == pytest.approx(21.4, abs=0.05)
+
+
+def test_a_gap_in_the_data_adds_no_warming_to_the_hour() -> None:
+    budget = HeatBudget()
+    budget.update(inputs(0.0, indoor=21.0))
+    budget.update(inputs(60.0, indoor=21.0))
+    budget.update(inputs(120.0, indoor=21.0))
+    # The room rose by a kelvin while nothing was recorded
+    budget.update(inputs(1500.0, indoor=22.0))
+    budget.update(inputs(1560.0, indoor=22.0))
+
+    assert budget._hour.indoor_end is not None
+    assert budget._hour.indoor_start is not None
+    assert budget._hour.indoor_end - budget._hour.indoor_start == pytest.approx(0.0)

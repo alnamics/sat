@@ -78,7 +78,11 @@ Sekcja jest domyślnie zwinięta.
 
 - **Budżet ciepła** (Heat budget): Wyłączony (domyślnie), Tylko nauka albo Włączony. Włączony steruje tylko ogrzewaniem podłogowym.
 - **Straty ciepła domu** (Heat loss of the house): w W/K; 0 oznacza naukę (domyślnie, zalecane).
-- **Pojemność cieplna domu** (Heat capacity of the house): ciepło magazynowane na kelwin w kWh/K; 0 oznacza naukę (domyślnie, zalecane). Wpisana wartość blokuje pojemność i uczone są tylko straty; mieszkanie z wylewkami ma około 4–8 kWh/K.
+- **Pojemność cieplna domu** (Heat capacity of the house): ciepło magazynowane na kelwin w kWh/K; 0 oznacza naukę (domyślnie, zalecane). Wpisana wartość blokuje pojemność i uczone są tylko straty; mieszkanie z wylewkami ma około 4–11 kWh/K.
+- **Ogrzewana powierzchnia** (Heated floor area): m²; daje obce ciepło od ludzi i urządzeń, 6 W na m², dopóki nie jest znany prąd poniżej. 0 (domyślnie) je pomija.
+- **Prąd całego domu** (Electricity of the house): czujnik mocy całego domu (W lub kW, np. Shelly EM). Jego średnia z około tygodnia to obce ciepło, bo prawie cały prąd zużyty w środku zamienia się w ciepło; godzina po godzinie dodawałby tylko szum.
+- **Prąd zużywany poza domem** (Electricity used outside the house): czujniki mocy odbiorników poza ogrzewanymi pomieszczeniami (ładowarka auta na podjeździe, pompa w ogrodzie), odejmowane od prądu domu.
+- **Moc poza domem powyżej** (Power used outside above): kW; odczyt prądu domu powyżej tej mocy to odbiornik poza domem bez własnego czujnika, np. ładowanie auta, i jest pomijany. 0 (domyślnie) bierze każdy odczyt.
 - **Okres** (Period): co tyle przybywa kredytu ciepła (domyślnie 60 minut).
 - **Minimalne palenie** (Minimum burn): najkrótszy blok wart zapłonu (domyślnie 10 minut).
 - **Prognoza pogody** (Weather forecast): encja pogody z prognozą godzinową; jej prędkość wiatru służy do nauki wpływu wiatru (np. Met.no albo Open-Meteo). Czujnik z samymi bieżącymi wartościami, np. Airly, się nie nadaje.

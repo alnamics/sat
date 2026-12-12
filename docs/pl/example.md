@@ -50,7 +50,7 @@ Parametry kotła (numer z iSense; na panelu kotła o jeden większy). SAT odczyt
 
 Przy 5 °C na zewnątrz mieszkanie potrzebuje na ogrzewanie około **37 kWh na dobę**, średnio 1,5 kW, a przy −2 °C około **52 kWh**, czyli 2,2 kW. Kocioł nie zejdzie poniżej 5,3 kW, więc zawsze musi pracować z przerwami. Moc 33 kW dobrano pod ciepłą wodę.
 
-SAT uczy się **efektywnych** strat, czyli tego, ile ciepła na kelwin dom naprawdę potrzebuje od kotła: tu **około 90 W/K**, przy pojemności cieplnej około 4,5 kWh/K (stała czasowa około 50 godzin). Ciepło od sąsiadów, ludzi i sprzętów jest już odjęte. W pierwszym tygodniu SAT nauczył się tylko 45–55 W/K, bo resztę przejęła pojemność; do czasu poprawki mieszkanie było 0,5–1 °C poniżej celu ([test na prawdziwym kotle](mpx.md#test-na-prawdziwym-kotle)).
+SAT uczy się strat ciepła domu na kelwin: tu **około 80–86 W/K**, przy pojemności cieplnej około 7–9 kWh/K (stała czasowa cztery do pięciu dni). Obce ciepło od ludzi i urządzeń, około 0,5 kW według licznika prądu mieszkania, od 5.2.0.63 jest liczone osobno; wcześniej było odejmowane od H, które w łagodne dwa tygodnie spadło do 61 W/K ([test na prawdziwym kotle](mpx.md#test-na-prawdziwym-kotle)). Ciepło od sąsiadów nadal jest odjęte. W pierwszym tygodniu SAT nauczył się tylko 45–55 W/K, bo resztę przejęła pojemność; do czasu poprawki mieszkanie było 0,5–1 °C poniżej celu ([test na prawdziwym kotle](mpx.md#test-na-prawdziwym-kotle)).
 
 Cel SAT: **mało startów, długie palenia na minimalnej mocy, jak najchłodniejsza woda.**
 
@@ -135,7 +135,8 @@ Wartości z 27 listopada (−2 °C na zewnątrz, wiatr 18 km/h):
 | `heat_capacity_kwh_per_k` | 4,7 | ciepło magazynowane na kelwin |
 | `heat_need_kw` | 2,4 | potrzeba w tej chwili |
 | `heat_block_minutes` | 24 | długość następnego bloku |
-| `wind_heat_loss_percent_per_10kmh` | 0,3–2,3 | wiatr ma tu niewielkie znaczenie |
+| `wind_heat_loss_percent_per_10kmh` | 0,3–2,3 | wiatr ma tu niewielkie znaczenie (około 0,4% według trzech tygodni godzinowej pogody) |
+| `free_heat_kw` | 0,47 | obce ciepło od ludzi i urządzeń, z prądu (od 5.2.0.63) |
 | `flame_losses_24h` | 0 | zaniki płomienia w ostatniej dobie |
 | `flue_return_gap` | 2,8 K | czysty wymiennik, pełna kondensacja |
 | *Szacowana sprawność kotła* | około 96 % | powrót 28–32 °C |
@@ -159,7 +160,10 @@ Lumea nie podaje liczników startów i godzin (ID 116–123 nieznane), temperatu
 | Budżet ciepła → Budżet ciepła | Włączony | bloki 17–27 min mniej więcej co godzinę |
 | Budżet ciepła → Minimalne palenie | 15 min | mniej, a dłuższych bloków |
 | Budżet ciepła → Straty ciepła domu | 0 (nauka) | stała wartość tylko jako zabezpieczenie, wtedy około 90 W/K |
-| Budżet ciepła → Pojemność cieplna domu | 0 (nauka) | około 4,5 kWh/K |
+| Budżet ciepła → Pojemność cieplna domu | 0 (nauka) | około 7–9 kWh/K |
+| Budżet ciepła → Ogrzewana powierzchnia | 87 m² | obce ciepło, dopóki prąd nie jest znany |
+| Budżet ciepła → Prąd całego domu | Shelly Pro 3EM, całkowita moc czynna | obce ciepło |
+| Budżet ciepła → Moc poza domem powyżej | 7 kW | ładowarka auta na podjeździe (około 9,5 kW) nie ma własnego czujnika |
 | Budżet ciepła → Prognoza pogody | Met.no | trend, słońce i wiatr |
 | Budżet ciepła → Wyłączenie przy ciepłej pogodzie | włączone | ogrzewanie wyłącza się przy ciepłej średniej dobowej |
 | Kocioł i serwis → Czekanie na otwartą pętlę | 45 min | domyślnie |

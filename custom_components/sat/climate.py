@@ -38,6 +38,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    UnitOfPower,
     UnitOfSpeed,
     UnitOfTemperature,
     UnitOfVolume,
@@ -62,6 +63,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import (
+    PowerConverter,
     SpeedConverter,
     TemperatureConverter,
     VolumeConverter,
@@ -77,6 +79,8 @@ from .const import (
     CONF_COMFORT_SCHEDULE_ENTITY_ID,
     CONF_CONDENSING_BOILER,
     CONF_DEFAULT_HVAC_MODE,
+    CONF_ELECTRIC_POWER_ENTITY_ID,
+    CONF_FLOOR_AREA,
     CONF_FLOW_WAIT_MINUTES,
     CONF_FORCE_PULSE_WIDTH_MODULATION,
     CONF_FROST_PROTECTION_TEMPERATURE,
@@ -104,6 +108,8 @@ from .const import (
     CONF_MAXIMUM_RELATIVE_MODULATION,
     CONF_MINIMUM_CONSUMPTION,
     CONF_OUTSIDE_HUMIDITY_ENTITY_ID,
+    CONF_OUTSIDE_POWER_ENTITY_IDS,
+    CONF_OUTSIDE_POWER_THRESHOLD,
     CONF_OUTSIDE_SENSOR_ENTITY_ID,
     CONF_OVERSHOOT_PROTECTION,
     CONF_PRESENCE_ENTITY_IDS,
@@ -150,6 +156,7 @@ from .entity import SatEntity
 from .errors import Error, Errors
 from .flow_guard import FlowGuard, LoopTracker
 from .heat_budget import (
+    FREE_HEAT_W_PER_M2,
     HeatBudget,
     HeatBudgetInputs,
     sun_factor,
@@ -454,7 +461,18 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
                 minimum_off_seconds=anti_cycling or 600,
                 heat_loss_kw_per_k=heat_loss or None,
                 heat_capacity_kwh_per_k=capacity or None,
+                free_heat_kw=float(config_options.get(CONF_FLOOR_AREA) or 0)
+                * FREE_HEAT_W_PER_M2
+                / 1000,
             )
+        # The house's electricity, without the loads outside it, is the budget's free heat
+        self._electric_power_entity_id: str | None = config_options.get(
+            CONF_ELECTRIC_POWER_ENTITY_ID
+        )
+        self._outside_power_entity_ids: list[str] = list(
+            config_options.get(CONF_OUTSIDE_POWER_ENTITY_IDS) or []
+        )
+        self._outside_power_threshold = float(config_options.get(CONF_OUTSIDE_POWER_THRESHOLD) or 0)
         # Fast radiators would swing with hour-long blocks, so they only learn
         if (
             self._heat_budget_mode == HEAT_BUDGET_ON
@@ -2166,6 +2184,52 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             return None
         return SpeedConverter.convert(speed, unit, UnitOfSpeed.KILOMETERS_PER_HOUR)
 
+    def _power_kw(self, entity_id: str) -> float | None:
+        """Return a power sensor's reading in kW, or None while it is unknown."""
+        state = self.hass.states.get(entity_id)
+        if (
+            state is None
+            or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+            or is_state_stale(state, self._sensor_max_value_age)
+        ):
+            return None
+        value = float_value(state.state)
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or UnitOfPower.WATT
+        if value is None or unit not in {member.value for member in UnitOfPower}:
+            return None
+        return PowerConverter.convert(value, unit, UnitOfPower.KILO_WATT)
+
+    def _house_electricity(self) -> float | None:
+        """Return the electricity used inside the house in kW, or None when it is not known.
+
+        Loads outside the heated rooms are taken off; a reading above the threshold is such a
+        load without a sensor of its own (a car charging on the drive) and is left out.
+        """
+        if not self._electric_power_entity_id:
+            return None
+        power = self._power_kw(self._electric_power_entity_id)
+        if power is None:
+            return None
+        for entity_id in self._outside_power_entity_ids:
+            power -= max(self._power_kw(entity_id) or 0.0, 0.0)
+        if self._outside_power_threshold > 0 and power > self._outside_power_threshold:
+            return None
+        return max(power, 0.0)
+
+    def _rooms_mean_temperature(self) -> float | None:
+        """Return the mean temperature of the room sensor and the rooms, if there are rooms."""
+        own = self.native_current_temperature
+        values: list[float] = [] if own is None else [own]
+        for entity_id in dict.fromkeys([*self.areas.items(), *self._radiators]):
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                continue
+            if (value := float_value(state.attributes.get("current_temperature"))) is not None:
+                values.append(value)
+        if len(values) < 2:  # noqa: PLR2004
+            return None
+        return sum(values) / len(values)
+
     def _heat_budget_inputs(self) -> HeatBudgetInputs:
         """Collect what the heat budget needs for this control step."""
         coordinator = self._coordinator
@@ -2226,6 +2290,8 @@ class SatClimate(SatEntity, ClimateEntity, RestoreEntity):
             setback=self._setback_temperature,
             heating_allowed=self._valves_open is not False,
             window_open=self._window_detected or self.preset_mode == PRESET_ACTIVITY,
+            indoor_mean=self._rooms_mean_temperature(),
+            electric_power_kw=self._house_electricity(),
         )
 
     def _burner_share(self) -> float | None:

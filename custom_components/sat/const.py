@@ -77,6 +77,10 @@ CONF_HEAT_BUDGET_PERIOD = "heat_budget_period"
 CONF_HEAT_BUDGET_MINIMUM_BURN = "heat_budget_minimum_burn"
 CONF_HEAT_LOSS_COEFFICIENT = "heat_loss_coefficient"
 CONF_HEAT_CAPACITY = "heat_capacity"
+CONF_FLOOR_AREA = "floor_area"
+CONF_ELECTRIC_POWER_ENTITY_ID = "electric_power_entity_id"
+CONF_OUTSIDE_POWER_ENTITY_IDS = "outside_power_entity_ids"
+CONF_OUTSIDE_POWER_THRESHOLD = "outside_power_threshold"
 CONF_FLOW_WAIT_MINUTES = "flow_wait_minutes"
 CONF_HOT_WATER_RELIGHT_MARGIN = "hot_water_relight_margin"
 CONF_WEATHER_FORECAST_ENTITY_ID = "weather_forecast_entity_id"
@@ -194,6 +198,15 @@ OPTIONS_DEFAULTS: dict[str, Any] = {
     CONF_HEAT_LOSS_COEFFICIENT: 0,
     # Heat stored per kelvin in kWh/K; 0 learns it from the heat loss
     CONF_HEAT_CAPACITY: 0,
+    # Heated floor area in m²: the free heat of people and appliances until the electricity is
+    # known; 0 leaves it out
+    CONF_FLOOR_AREA: 0,
+    # The house's electricity (W or kW): its weekly mean is the free heat
+    CONF_ELECTRIC_POWER_ENTITY_ID: None,
+    # Loads outside the heated rooms, taken off the house's electricity
+    CONF_OUTSIDE_POWER_ENTITY_IDS: [],
+    # House electricity above this many kW is a load outside (a car charging); 0 keeps all
+    CONF_OUTSIDE_POWER_THRESHOLD: 0.0,
     # How long a block waits for another room loop when too little water flows; 0 never waits
     CONF_FLOW_WAIT_MINUTES: 45,
     # After a cylinder reheat, heating lights once the flow is this far below the on-phase

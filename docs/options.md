@@ -78,7 +78,11 @@ This section is collapsed by default.
 
 - **Heat budget**: Off (default), Learn only or On. On controls underfloor heating only.
 - **Heat loss of the house**: in W/K; 0 learns it (default, recommended).
-- **Heat capacity of the house**: heat stored per kelvin in kWh/K; 0 learns it (default, recommended). A value set here holds the capacity and only the heat loss is learned; a flat with screed floors has about 4–8 kWh/K.
+- **Heat capacity of the house**: heat stored per kelvin in kWh/K; 0 learns it (default, recommended). A value set here holds the capacity and only the heat loss is learned; a flat with screed floors has about 4–11 kWh/K.
+- **Heated floor area**: m²; gives the free heat of people and appliances, 6 W per m², until the electricity below is known. 0 (default) leaves it out.
+- **Electricity of the house**: a power sensor of the whole house (W or kW, such as a Shelly EM). Its mean over about a week is the free heat, as almost all electricity used inside ends up as heat; hour by hour it would only add noise.
+- **Electricity used outside the house**: power sensors of loads outside the heated rooms (a car charger on the drive, a garden pump), taken off the house's electricity.
+- **Power used outside above**: kW; a reading of the house's electricity above this is a load outside without its own sensor, such as a car charging, and is left out. 0 (default) keeps every reading.
 - **Period**: how often heat credit is added (default 60 minutes).
 - **Minimum burn**: the shortest block worth lighting the burner for (default 10 minutes).
 - **Weather forecast**: a weather entity with an hourly forecast; its wind speed is used to learn the wind effect (Met.no or Open-Meteo, for example). A sensor with current values only, such as Airly, doesn't work here. Its temperature and humidity also feed the *Worth airing* sensor.

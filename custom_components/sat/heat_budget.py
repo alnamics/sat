@@ -5,6 +5,8 @@ deriving the block length from flow temperatures, the heat budget works in energ
 
 * a grey-box energy balance, learned online with recursive least squares, gives the heat loss
   coefficient H (kW/K) and, when a weather forecast with cloud cover is available, a solar gain S;
+  the free heat of appliances and people is not learned but given: the long mean of the house's
+  electricity when a power sensor is set, else a share per square metre of the floor area;
 * with the forecast's wind speed it also learns how much more the house loses in wind, and uses
   that once the wind has varied enough to show a clear effect;
 * the heat the house needs over the next period follows from H, the forecast outdoor temperature
@@ -46,8 +48,9 @@ CAPACITY_VARIANCE = 0.05
 # How uncertain the capacity may become again over weeks without a clear change of the room,
 # with each refit weighed down; days that do change it then move it within a week or two
 CAPACITY_VARIANCE_LIMIT = 1.0
-# A light house cools in little more than a day, a heavy flat with screed floors in five days
-CAPACITY_TIME_CONSTANT_BOUNDS = (30.0, 120.0)
+# A light house cools in little more than a day, a heavy flat with screed floors in a week (an
+# 87 m² flat with screed floors stored 11 kWh/K at 80 W/K, a time constant of 140 hours)
+CAPACITY_TIME_CONSTANT_BOUNDS = (30.0, 200.0)
 # The balance is fitted every hour to the whole day of hours, so each hour enters it about this
 # many times: the capacity gives each fit this much less weight, and an unusual afternoon moves
 # it once instead of with every hour it stays in the day (a 10 hour pause took a flat from 6 to
@@ -68,18 +71,26 @@ AIRING_SETTLE_SECONDS = 3600.0
 # Version of the saved model; 2 drops the wind and capacity learned from aired hours before it,
 # 3 starts the capacity over from the heat loss and lets the heat loss move quickly again,
 # 4 drops the integral that made up for the heat loss learned too low before that, 5 starts the
-# capacity over once more, as long pauses without heating had taken it up (and H down)
-MODEL_VERSION = 5
-CAPACITY_MODEL_VERSION = 5
-INTEGRAL_MODEL_VERSION = 4
+# capacity over once more, as long pauses without heating had taken it up (and H down), 6 adds
+# the free heat to the balance: H, the capacity and the wind are learned anew, the day of hours
+# (which had no free heat) and the integral are dropped
+MODEL_VERSION = 6
+CAPACITY_MODEL_VERSION = 6
+INTEGRAL_MODEL_VERSION = 6
+HOURS_MODEL_VERSION = 6
 # Models before this one also learned the wind and kept hours from aired days
 AIRING_MODEL_VERSION = 2
 # The heat loss is this uncertain again after a capacity reset, so it settles within a day
 HEAT_LOSS_RESET_VARIANCE = 1e-3
 BUILDING_CAPACITY_BOUNDS = (1.0, 20.0)
-# Learning: one record per hour, a balance over the last day, about four days of memory
+# Learning: one record per hour, a balance over the last day, about two weeks of memory. Four
+# days let H follow the free heat of the week (a dehumidifier, a week at home) and took a flat
+# from 91 to 61 W/K in a mild fortnight; the free heat is now given, so H can change slowly
 LEARNING_WINDOW_HOURS = 24
-LEARNING_FORGETTING = 0.99
+LEARNING_FORGETTING = 0.997
+# The capacity keeps the shorter memory: only days the room clearly changed move it, and each
+# refit weighs little, so with two weeks of memory it would take a season to settle
+CAPACITY_FORGETTING = 0.99
 LEARNING_MINIMUM_UPDATES = 12
 # Covariance is kept below this many times its starting value
 COVARIANCE_LIMIT_FACTOR = 10.0
@@ -105,15 +116,27 @@ LEARNING_MINIMUM_SUN_HOURS = 1.0
 SOLAR_GAIN_BOUNDS = (0.0, 3.0)
 # Wind: the heat loss rises by this share per km/h above the usual wind. It is learned from the
 # dark hours on top of H and used only once the wind has varied and the effect is clear
-# At most 8 % more loss per 10 km/h: more than that is airing or drying laundry taken for wind
-WIND_SENSITIVITY_BOUNDS = (0.0, 0.008)
+# At most 3 % more loss per 10 km/h: more took free heat that changed with the weather for wind
+# (a flat learned 7.9 % at the old 8 % bound, where three weeks of weather showed 0.4 %)
+WIND_SENSITIVITY_BOUNDS = (0.0, 0.003)
 WIND_MEAN_HOURS = 96.0
 WIND_MINIMUM_UPDATES = 48
 WIND_MINIMUM_SPREAD = 4.0
-WIND_MINIMUM_SENSITIVITY = 0.003
+WIND_MINIMUM_SENSITIVITY = 0.0015
 WIND_FACTOR_BOUNDS = (0.8, 1.5)
-# Before anything is learned an 87 m² flat loses roughly this much per kelvin
+# Before anything is learned: about what a flat of 80-100 m² loses per kelvin
 DEFAULT_HEAT_LOSS_KW_PER_K = 0.12
+# Free heat: the electricity used in the house ends up as heat in it. Its mean over a week is
+# steady enough (hour by hour it only adds noise: a kettle, a washing machine draining warm
+# water); until a day of it is known the floor area gives the free heat
+# Free heat per square metre of heated floor (people, cooking, appliances), as building energy
+# calculations take it; an 87 m² flat used 0.47 kW of electricity on average
+FREE_HEAT_W_PER_M2 = 6.0
+ELECTRIC_MEAN_HOURS = 168.0
+ELECTRIC_MINIMUM_HOURS = 24.0
+FREE_HEAT_BOUNDS = (0.0, 3.0)
+# The rooms may be this much warmer or cooler on average than the room sensor
+INDOOR_OFFSET_LIMIT_K = 3.0
 
 # Room error correction, in kelvin of outside temperature per kelvin of room error. The
 # proportional part brings the room back in hours rather than days; the integral takes up what
@@ -238,6 +261,11 @@ class HeatBudgetInputs:
     heating_allowed: bool = True
     # A window is open (contact sensor or detected): the hour teaches nothing about the house
     window_open: bool = False
+    # Mean temperature of the rooms (the room sensor and the areas): the house loses heat from
+    # all of them, while the room error stays on the room sensor
+    indoor_mean: float | None = None
+    # Electricity used inside the house in kW, without loads outside it; None when not known
+    electric_power_kw: float | None = None
 
 
 @dataclass(slots=True)
@@ -255,6 +283,8 @@ class _Hour:
     wind_seconds: float = 0.0
     # Burns the boiler cut out or lost in this hour: the heat came late, in a later hour
     cut_outs: float = 0.0
+    # Free heat of appliances and people over the hour
+    free_kwh: float = 0.0
 
     def to_list(self) -> list[float | None]:
         return [
@@ -269,6 +299,7 @@ class _Hour:
             self.wind_hours,
             self.wind_seconds,
             self.cut_outs,
+            self.free_kwh,
         ]
 
     @property
@@ -277,8 +308,9 @@ class _Hour:
 
     @classmethod
     def from_list(cls, values: object) -> _Hour | None:
-        # Hours saved before the wind was recorded have seven values, before the cut-outs ten
-        if not isinstance(values, list) or len(values) not in (7, 10, len(cls.__slots__)):
+        # Hours saved before the wind was recorded have seven values, before the cut-outs ten,
+        # before the free heat eleven
+        if not isinstance(values, list) or len(values) not in (7, 10, 11, len(cls.__slots__)):
             return None
         numbers = [float(value) for value in values if isinstance(value, int | float)]
         if len(numbers) != len(values):
@@ -292,8 +324,11 @@ def _warming(hours: list[_Hour]) -> float:
 
 
 def _balance(hours: list[_Hour], capacity: float) -> tuple[float, float, float]:
-    """Return the heat, the kelvin hours and the heat stored in the house over these hours."""
-    heat = sum(h.heat_kwh for h in hours)
+    """Return the heat, the kelvin hours and the heat stored in the house over these hours.
+
+    The heat is the boiler's and the free heat of appliances and people together.
+    """
+    heat = sum(h.heat_kwh + h.free_kwh for h in hours)
     kelvin_hours = sum(h.kelvin_hours for h in hours)
     return heat, kelvin_hours, capacity * _warming(hours)
 
@@ -359,12 +394,20 @@ class HeatBudget:
         minimum_off_seconds: float = 600.0,
         heat_loss_kw_per_k: float | None = None,
         heat_capacity_kwh_per_k: float | None = None,
+        free_heat_kw: float | None = None,
     ) -> None:
         self._period = max(900.0, float(period_seconds))
         self._minimum_burn = max(180.0, float(minimum_burn_seconds))
         self._minimum_off = max(0.0, float(minimum_off_seconds))
         self._fixed_heat_loss = heat_loss_kw_per_k or None
         self._fixed_capacity = heat_capacity_kwh_per_k or None
+        # Free heat from the floor area, until the electricity tells it
+        self._default_free_heat = min(
+            max(float(free_heat_kw or 0.0), FREE_HEAT_BOUNDS[0]), FREE_HEAT_BOUNDS[1]
+        )
+        self._electric_mean: float | None = None
+        self._electric_hours = 0.0
+        self._indoor_offset = 0.0
 
         # The heat loss is learned from the hours without sun, the solar gain from the sunny
         # ones on top of it: learned together from one day, where the sun and the mild hours
@@ -445,15 +488,18 @@ class HeatBudget:
         # Aired and laundry-drying hours taught a wind effect and a light house (model 1); a
         # freely learned capacity took up a heat loss that was too low (model 2). The heat loss
         # stays, the capacity starts over; the wind and the hours only before model 2
-        drop_hours = not isinstance(model, int) or model < AIRING_MODEL_VERSION
-        if not isinstance(model, int) or model < CAPACITY_MODEL_VERSION:
-            self._reset_disturbed_learning(wind=drop_hours)
+        old = not isinstance(model, int)
+        drop_wind = old or model < AIRING_MODEL_VERSION or model < HOURS_MODEL_VERSION
+        drop_hours = old or model < HOURS_MODEL_VERSION
+        if old or model < CAPACITY_MODEL_VERSION:
+            self._reset_disturbed_learning(wind=drop_wind)
         self._preheat.load(data.get("preheat", {}))
         self._integral = float(data.get("integral", 0.0))
         if not isinstance(model, int) or model < INTEGRAL_MODEL_VERSION:
             # The heat loss has been learned anew since, so what the integral held is covered
             self._integral = 0.0
         self._demand = float(data.get("demand", self._demand))
+        self._load_free_heat(data.get("free_heat"))
         self._resume_dispatch(data.get("dispatch"))
         piggybacks = data.get("piggybacks")
         if isinstance(piggybacks, int) and piggybacks >= 0:
@@ -500,6 +546,14 @@ class HeatBudget:
             _LOGGER.info("Heat budget: the capacity and the wind effect are learned anew.")
         else:
             _LOGGER.info("Heat budget: the capacity is learned anew from the heat loss.")
+
+    def _load_free_heat(self, data: object) -> None:
+        if not isinstance(data, dict):
+            return
+        mean, hours = data.get("electric_mean"), data.get("electric_hours")
+        if isinstance(mean, int | float) and isinstance(hours, int | float):
+            self._electric_mean = min(max(float(mean), FREE_HEAT_BOUNDS[0]), FREE_HEAT_BOUNDS[1])
+            self._electric_hours = max(0.0, float(hours))
 
     def _hold_fixed_capacity(self) -> None:
         """Keep a capacity set by hand: with no variance the fit leaves it alone."""
@@ -553,6 +607,10 @@ class HeatBudget:
             "integral": self._integral,
             "demand": self._demand,
             "piggybacks": self._piggybacks,
+            "free_heat": {
+                "electric_mean": self._electric_mean,
+                "electric_hours": self._electric_hours,
+            },
             "hours": [hour.to_list() for hour in self._hours],
             "current": self._hour.to_list(),
             "current_started": self._hour_started_wall,
@@ -629,6 +687,19 @@ class HeatBudget:
         return self._learner.theta[1]
 
     @property
+    def free_heat(self) -> float:
+        """Free heat of appliances and people in kW: the electricity's mean, else the default."""
+        if self._electric_mean is not None and self._electric_hours >= ELECTRIC_MINIMUM_HOURS:
+            return self._electric_mean
+        return self._default_free_heat
+
+    @property
+    def free_heat_source(self) -> str:
+        if self._electric_mean is not None and self._electric_hours >= ELECTRIC_MINIMUM_HOURS:
+            return "electricity"
+        return "floor_area" if self._default_free_heat > 0 else "none"
+
+    @property
     def solar_gain(self) -> float:
         """Heat gained in full sun in kW."""
         return self._solar_learner.theta[0]
@@ -695,6 +766,9 @@ class HeatBudget:
             "heat_capacity_kwh_per_k": round(self.heat_capacity, 1),
             "minimum_pause_minutes": round(self._minimum_off / 60),
             "solar_gain_kw": round(self.solar_gain, 2),
+            "free_heat_kw": round(self.free_heat, 2),
+            "free_heat_source": self.free_heat_source,
+            "indoor_mean_offset": round(self._indoor_offset, 2),
             "wind_speed_kmh": None if self._wind is None else round(self._wind),
             "wind_heat_loss_percent_per_10kmh": round(self.wind_sensitivity * 1000, 1),
             "wind_correction_active": self.wind_correction_active,
@@ -724,6 +798,14 @@ class HeatBudget:
         self._wall = inputs.wall_time
         self._minimum_power = max(1.0, inputs.minimum_power_kw)
         self._wind = inputs.wind
+        self._track_electricity(inputs.electric_power_kw, dt)
+        if inputs.indoor_mean is not None and inputs.indoor is not None:
+            self._indoor_offset = min(
+                max(inputs.indoor_mean - inputs.indoor, -INDOOR_OFFSET_LIMIT_K),
+                INDOOR_OFFSET_LIMIT_K,
+            )
+        else:
+            self._indoor_offset = 0.0
 
         delivered = 0.0
         if inputs.flame_active and not inputs.hot_water_active:
@@ -802,6 +884,20 @@ class HeatBudget:
             self._block_delivered = 0.0
             if piggyback:
                 self._piggybacks += 1
+
+    def _track_electricity(self, power: float | None, dt: float) -> None:
+        """Average the house's electricity over about a week: that is its free heat."""
+        if power is None or not 0 < dt <= MAXIMUM_STEP_SECONDS:
+            return
+        power = min(max(power, FREE_HEAT_BOUNDS[0]), FREE_HEAT_BOUNDS[1])
+        hours = dt / SECONDS_PER_HOUR
+        if self._electric_mean is None:
+            self._electric_mean = power
+        else:
+            # Weighted by the time it covers, so the first day is not dominated by its start
+            weight = hours / min(ELECTRIC_MEAN_HOURS, self._electric_hours + hours)
+            self._electric_mean += (power - self._electric_mean) * weight
+        self._electric_hours += hours
 
     def _next_block(self) -> dict[str, Any]:
         """When the next block is planned to start and end, if the need stays as it is now.
@@ -884,11 +980,15 @@ class HeatBudget:
             outdoor += min(max(trend, -FORECAST_TREND_LIMIT), FORECAST_TREND_LIMIT)
         solar = inputs.solar_forecast if inputs.solar_forecast is not None else inputs.solar
         error = target - indoor
-        self._last_difference = target - outdoor
+        # The rooms the house loses heat from stand this much above or below the room sensor
+        difference = target + self._indoor_offset - outdoor
+        self._last_difference = difference
 
-        base = self.heat_loss * (target - outdoor) * self._wind_factor(
-            inputs.wind
-        ) - self.solar_gain * (solar or 0.0)
+        base = (
+            self.heat_loss * difference * self._wind_factor(inputs.wind)
+            - self.solar_gain * (solar or 0.0)
+            - self.free_heat
+        )
         need = base + self.heat_loss * (PROPORTIONAL_GAIN * error + self._integral)
 
         # The integral only winds further while the burner can still follow it
@@ -1004,25 +1104,35 @@ class HeatBudget:
             else:
                 self._hour_started = now
                 self._hour_started_wall = wall
-                self._hour = _Hour(indoor_start=inputs.indoor)
+                self._hour = _Hour(indoor_start=self._learning_indoor(inputs))
             self._last_partial_save = now
             return
 
         self._track_airing(now, inputs)
+        indoor = self._learning_indoor(inputs)
 
-        if dt <= MAXIMUM_STEP_SECONDS and inputs.indoor is not None and inputs.outdoor is not None:
+        if dt > MAXIMUM_STEP_SECONDS and indoor is not None:
+            # A gap in the data: the room's change through it is no heat of this hour's
+            start, end = self._hour.indoor_start, self._hour.indoor_end
+            self._hour.indoor_start = (
+                indoor if start is None or end is None else start + indoor - end
+            )
+            self._hour.indoor_end = indoor
+
+        if dt <= MAXIMUM_STEP_SECONDS and indoor is not None and inputs.outdoor is not None:
             hours = dt / SECONDS_PER_HOUR
             self._hour.heat_kwh += delivered
-            self._hour.kelvin_hours += (inputs.indoor - inputs.outdoor) * hours
+            self._hour.free_kwh += self.free_heat * hours
+            if self._hour.indoor_start is None:
+                self._hour.indoor_start = indoor
+            self._hour.kelvin_hours += (indoor - inputs.outdoor) * hours
             self._hour.sun_hours += (inputs.solar or 0.0) * hours
             if inputs.wind is not None:
-                self._hour.wind_kelvin_hours += (
-                    (inputs.indoor - inputs.outdoor) * inputs.wind * hours
-                )
+                self._hour.wind_kelvin_hours += (indoor - inputs.outdoor) * inputs.wind * hours
                 self._hour.wind_hours += inputs.wind * hours
                 self._hour.wind_seconds += dt
             self._hour.seconds += dt
-            self._hour.indoor_end = inputs.indoor
+            self._hour.indoor_end = indoor
             self._track_cut_outs(inputs)
             self._hour.wall_end = wall
 
@@ -1035,7 +1145,7 @@ class HeatBudget:
                 self._save()
             return
 
-        hour, self._hour = self._hour, _Hour(indoor_start=inputs.indoor)
+        hour, self._hour = self._hour, _Hour(indoor_start=indoor)
         self._hour_started = now
         self._hour_started_wall = wall
         self._last_partial_save = now
@@ -1067,6 +1177,7 @@ class HeatBudget:
         # A partly measured hour stands for the whole hour
         scale = SECONDS_PER_HOUR / hour.seconds if hour.seconds < SECONDS_PER_HOUR else 1.0
         hour.heat_kwh *= scale
+        hour.free_kwh *= scale
         hour.kelvin_hours *= scale
         hour.sun_hours *= scale
         hour.wind_kelvin_hours *= scale
@@ -1080,6 +1191,11 @@ class HeatBudget:
 
         self._fit()
         self._save()
+
+    @staticmethod
+    def _learning_indoor(inputs: HeatBudgetInputs) -> float | None:
+        """Return the rooms' mean temperature when known, else the room sensor."""
+        return inputs.indoor_mean if inputs.indoor_mean is not None else inputs.indoor
 
     def _track_cut_outs(self, inputs: HeatBudgetInputs) -> None:
         """Count the burns the boiler cut out or lost in the hour being measured."""
@@ -1193,9 +1309,8 @@ class HeatBudget:
         capacity as it stands, then C with the heat loss just learned.
         """
         learner = self._learner
-        forgetting = learner.forgetting
 
-        def step(index: int, x: float, y: float) -> None:
+        def step(index: int, x: float, y: float, forgetting: float) -> None:
             p = learner.p[index][index]
             if p <= 0 or x == 0:
                 return
@@ -1204,10 +1319,15 @@ class HeatBudget:
             learner.p[index][index] = min((p - gain * x * p) / forgetting, learner.limits[index])
 
         learner.p[0][1] = learner.p[1][0] = 0.0
-        step(0, kelvin_hours, heat - learner.theta[1] * warming)
+        step(0, kelvin_hours, heat - learner.theta[1] * warming, learner.forgetting)
         if self._fixed_capacity is None:
             weight = CAPACITY_REFIT_WEIGHT**-0.5
-            step(1, warming * weight, (heat - self.heat_loss * kelvin_hours) * weight)
+            step(
+                1,
+                warming * weight,
+                (heat - self.heat_loss * kelvin_hours) * weight,
+                CAPACITY_FORGETTING,
+            )
         learner.updates += 1
 
     def _paused_hours(self) -> list[bool]:

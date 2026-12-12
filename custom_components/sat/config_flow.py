@@ -52,6 +52,8 @@ from .const import (
     CONF_DERIVATIVE_TIME_WEIGHT,
     CONF_DEVICE,
     CONF_DUTY_CYCLE,
+    CONF_ELECTRIC_POWER_ENTITY_ID,
+    CONF_FLOOR_AREA,
     CONF_FLOW_WAIT_MINUTES,
     CONF_FORCE_PULSE_WIDTH_MODULATION,
     CONF_FROST_PROTECTION_TEMPERATURE,
@@ -89,6 +91,8 @@ from .const import (
     CONF_MQTT_TOPIC,
     CONF_NAME,
     CONF_OUTSIDE_HUMIDITY_ENTITY_ID,
+    CONF_OUTSIDE_POWER_ENTITY_IDS,
+    CONF_OUTSIDE_POWER_THRESHOLD,
     CONF_OUTSIDE_SENSOR_ENTITY_ID,
     CONF_OVERSHOOT_PROTECTION,
     CONF_PID_CONTROLLER_VERSION,
@@ -1238,7 +1242,13 @@ class SatOptionsFlowHandler(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         if _user_input is not None:
             return await self._update_with_cleared(
-                _user_input, (CONF_WEATHER_FORECAST_ENTITY_ID, CONF_COMFORT_SCHEDULE_ENTITY_ID)
+                _user_input,
+                (
+                    CONF_WEATHER_FORECAST_ENTITY_ID,
+                    CONF_COMFORT_SCHEDULE_ENTITY_ID,
+                    CONF_ELECTRIC_POWER_ENTITY_ID,
+                ),
+                (CONF_OUTSIDE_POWER_ENTITY_IDS,),
             )
 
         options = await self.get_options()
@@ -1252,6 +1262,18 @@ class SatOptionsFlowHandler(OptionsFlowWithReload):
             vol.Required(CONF_HEAT_CAPACITY, default=options[CONF_HEAT_CAPACITY]): _number(
                 0, 50, 0.5, "kWh/K"
             ),
+            vol.Required(CONF_FLOOR_AREA, default=options[CONF_FLOOR_AREA]): _number(
+                0, 1000, 1, "m²"
+            ),
+            self._optional(CONF_ELECTRIC_POWER_ENTITY_ID, options): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor", device_class="power")
+            ),
+            self._optional(CONF_OUTSIDE_POWER_ENTITY_IDS, options): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor", device_class="power", multiple=True)
+            ),
+            vol.Required(
+                CONF_OUTSIDE_POWER_THRESHOLD, default=options[CONF_OUTSIDE_POWER_THRESHOLD]
+            ): _number(0, 50, 0.5, "kW"),
             vol.Required(
                 CONF_HEAT_BUDGET_PERIOD, default=str(options[CONF_HEAT_BUDGET_PERIOD])
             ): _choice("heat_budget_period", ["30", "60", "90", "120"]),

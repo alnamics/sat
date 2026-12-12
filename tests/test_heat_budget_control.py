@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 from unittest.mock import PropertyMock, patch
 
+import pytest
 from homeassistant.components.climate import HVACMode
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -10,6 +11,8 @@ from custom_components.sat.budget_pwm import BudgetPWM
 from custom_components.sat.climate import SatClimate
 from custom_components.sat.config_flow import SatFlowHandler
 from custom_components.sat.const import (
+    CONF_ELECTRIC_POWER_ENTITY_ID,
+    CONF_FLOOR_AREA,
     CONF_FORCE_PULSE_WIDTH_MODULATION,
     CONF_HEAT_BUDGET_MODE,
     CONF_HEAT_LOSS_COEFFICIENT,
@@ -17,7 +20,10 @@ from custom_components.sat.const import (
     CONF_HEATING_SYSTEM,
     CONF_MAXIMUM_SETPOINT,
     CONF_MINIMUM_SETPOINT,
+    CONF_OUTSIDE_POWER_ENTITY_IDS,
+    CONF_OUTSIDE_POWER_THRESHOLD,
     CONF_OVERSHOOT_PROTECTION,
+    CONF_ROOMS,
     DOMAIN,
     HEAT_BUDGET_ON,
     HEATING_SYSTEM_RADIATORS,
@@ -99,4 +105,44 @@ async def test_radiators_only_learn(hass: HomeAssistant) -> None:
     assert climate.extra_state_attributes is not None
     assert climate.extra_state_attributes["heat_budget_mode"] == "shadow"
     assert not climate.pulse_width_modulation_enabled
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_floor_area_gives_the_free_heat(hass: HomeAssistant) -> None:
+    entry, climate = await setup_budget(hass, HEATING_SYSTEM_UNDERFLOOR, {CONF_FLOOR_AREA: 87})
+
+    assert climate.heat_budget is not None
+    assert climate.heat_budget.free_heat == pytest.approx(87 * 6 / 1000)
+    assert climate.heat_budget.free_heat_source == "floor_area"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_house_electricity_leaves_out_the_loads_outside(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.house_power", "650", {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.garden_pump", "0.2", {"unit_of_measurement": "kW"})
+    entry, climate = await setup_budget(
+        hass,
+        HEATING_SYSTEM_UNDERFLOOR,
+        {
+            CONF_ELECTRIC_POWER_ENTITY_ID: "sensor.house_power",
+            CONF_OUTSIDE_POWER_ENTITY_IDS: ["sensor.garden_pump"],
+            CONF_OUTSIDE_POWER_THRESHOLD: 7.0,
+        },
+    )
+
+    assert climate._house_electricity() == pytest.approx(0.45)
+
+    # A car charging on the drive without a sensor of its own
+    hass.states.async_set("sensor.house_power", "9900", {"unit_of_measurement": "W"})
+    assert climate._house_electricity() is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_rooms_mean_includes_the_room_sensor(hass: HomeAssistant) -> None:
+    hass.states.async_set("climate.bedroom", "heat", {"current_temperature": 22.0})
+    hass.states.async_set("climate.attic", "heat", {"current_temperature": 23.5})
+    with patch.dict(DEFAULT_USER_DATA, {CONF_ROOMS: ["climate.bedroom", "climate.attic"]}):
+        entry, climate = await setup_budget(hass, HEATING_SYSTEM_UNDERFLOOR, {})
+
+    assert climate._rooms_mean_temperature() == pytest.approx((20.9 + 22.0 + 23.5) / 3)
     assert await hass.config_entries.async_unload(entry.entry_id)

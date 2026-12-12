@@ -3,6 +3,8 @@
 import math
 from datetime import date, timedelta
 
+import pytest
+
 from custom_components.sat.pressure_trend import PressureTrend
 
 BAR_PER_K = 0.01
@@ -78,14 +80,14 @@ def test_the_history_survives_a_restart() -> None:
 
 
 def test_brief_glitches_do_not_make_a_trend() -> None:
-    # A steady system whose gauge reads 1.1 instead of 1.6 bar for an hour on the later days
+    # A steady system whose gauge reads 2.2 instead of 1.6 bar for ten minutes on later days
     clean, glitchy = PressureTrend(), PressureTrend()
     day = date(2026, 11, 1)
     for index in range(10):
         for step in range(24 * 12):
             reading = 1.6
-            if index >= 5 and 120 <= step < 132:
-                reading = 1.1
+            if index >= 5 and 120 <= step < 122:
+                reading = 2.2
             clean.update(300, day.isoformat(), 1.6, 40.0)
             glitchy.update(300, day.isoformat(), reading, 40.0)
         day += timedelta(days=1)
@@ -93,15 +95,101 @@ def test_brief_glitches_do_not_make_a_trend() -> None:
     assert glitchy.per_day is not None
     assert abs(glitchy.per_day) < 0.001
     assert glitchy.drop < 0.005
-    assert glitchy.spikes == 5 * 12
+    # Counted as each day closes: the last day is still open
+    assert glitchy.spikes == 4 * 2
     assert glitchy.coefficient == clean.coefficient
+
+
+def pump_days(
+    trend: PressureTrend,
+    day: date,
+    shares: list[float],
+    *,
+    standing: float = 1.0,
+    head: float = 0.55,
+    loss_per_day: float = 0.0,
+) -> date:
+    """Feed days of a gauge after the pump: it runs this share of each day, in hourly runs."""
+    for share in shares:
+        for step in range(24 * 12):
+            running = (step % 12) < round(share * 12)
+            water = 40.0 if running else 32.0
+            reading = standing + (head if running else 0.0) + 0.002 * (water - 35)
+            trend.update(300, day.isoformat(), round(reading, 3), water)
+        standing -= loss_per_day
+        day += timedelta(days=1)
+    return day
+
+
+def test_a_pump_running_less_is_not_a_leak() -> None:
+    # A Lumea read 1.59 bar a day while the pump ran all day and 1.20 bar once it ran a third
+    trend = PressureTrend()
+    pump_days(trend, date(2026, 12, 2), [1.0, 1.0, 1.0, 1.0, 0.9, 0.7, 0.75, 0.55, 0.35, 0.4, 0.4])
+
+    assert trend.pump_head == pytest.approx(0.55, abs=0.03)
+    assert trend.per_day is not None
+    assert abs(trend.per_day) < 0.003
+    assert trend.drop < 0.03
+    assert trend.latest == pytest.approx(1.0, abs=0.03)
+
+
+def test_a_leak_shows_through_the_pump_head() -> None:
+    trend = PressureTrend()
+    pump_days(trend, date(2026, 12, 2), [0.5] * 9, loss_per_day=0.02)
+
+    assert trend.per_day is not None
+    assert trend.per_day < -0.015
+
+
+def test_the_pumping_days_before_the_first_stop_join_the_standing_ones() -> None:
+    trend = PressureTrend()
+    day = pump_days(trend, date(2026, 12, 2), [1.0, 1.0, 1.0, 1.0])
+    pump_days(trend, day, [0.5, 0.5, 0.5])
+
+    # Six closed days at the same standing pressure, not a drop of the pump's head
+    assert len(trend.corrected()) == 6
+    assert trend.drop < 0.03
+
+
+def test_the_levels_survive_a_restart() -> None:
+    trend = PressureTrend()
+    pump_days(trend, date(2026, 12, 2), [0.5] * 6)
+
+    restored = PressureTrend()
+    restored.load(trend.to_dict())
+    assert restored.pump_head == trend.pump_head
+    assert restored.per_day == trend.per_day
+
+
+def test_days_saved_before_the_levels_start_over() -> None:
+    restored = PressureTrend()
+    restored.load({"days": [[1.5, 30.0]] * 8, "fit": [30.0, 1.5, 916.0, 45.0], "fit_hours": 80.0})
+    assert restored.corrected() == []
+    assert restored.coefficient == 0.0
+
+
+def test_a_pump_stopping_once_for_good_is_not_a_second_level() -> None:
+    # The water lost at noon stays lost: one step down, no way back
+    trend = PressureTrend()
+    day = date(2026, 11, 1)
+    for step in range(24 * 12):
+        trend.update(300, day.isoformat(), 1.5 if step < 144 else 1.1, 30.0)
+    trend.update(300, (day + timedelta(days=1)).isoformat(), 1.1, 30.0)
+    assert trend.pump_head is None
+    assert trend.latest == pytest.approx(1.1)
+
+
+def test_nothing_known_before_a_day_closes() -> None:
+    restored = PressureTrend()
+    assert restored.corrected() == []
+    assert restored.coefficient == 0.0
 
 
 def test_a_glitch_in_the_first_hour_of_a_day_still_counts() -> None:
     # Too little of the day is known yet to call a reading a glitch
     trend = PressureTrend()
     trend.update(300, "2026-11-01", 1.6, 40.0)
-    trend.update(300, "2026-11-01", 1.1, 40.0)
+    trend.update(300, "2026-11-01", 2.2, 40.0)
     assert trend.spikes == 0
 
 
